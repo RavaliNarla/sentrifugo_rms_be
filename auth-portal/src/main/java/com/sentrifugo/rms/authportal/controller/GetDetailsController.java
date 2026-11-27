@@ -2,6 +2,7 @@ package com.sentrifugo.rms.authportal.controller;
 
 import com.sentrifugo.rms.authportal.model.CurrentUserResponse;
 import com.sentrifugo.rms.common.dto.ApiResponse;
+import com.sentrifugo.rms.common.util.LocationScope;
 import com.sentrifugo.rms.common.util.SecurityUtils;
 import com.sentrifugo.rms.db.entity.UserEntity;
 import io.swagger.v3.oas.annotations.Operation;
@@ -24,12 +25,17 @@ public class GetDetailsController {
     @GetMapping("/user")
     public ResponseEntity<ApiResponse<CurrentUserResponse>> getCurrentUser() {
         UserEntity user = securityUtils.getCurrentUser();
+        LocationScope scope = LocationScope.of(user);
         CurrentUserResponse response = CurrentUserResponse.builder()
                 .id(user.getId())
                 .name(user.getName())
                 .email(user.getEmail())
                 .role(user.getRole())
                 .employeeId(user.getEmployeeId())
+                .locationId(user.getLocationId())
+                .locationHrmsId(user.getLocationHrmsId())
+                .locationName(user.getLocationName())
+                .corporateAccess(scope.corporate())
                 .privileges(securityUtils.getPrivileges(user.getId()))
                 .build();
         return ResponseEntity.ok(ApiResponse.ok(response, "Current user fetched successfully"));

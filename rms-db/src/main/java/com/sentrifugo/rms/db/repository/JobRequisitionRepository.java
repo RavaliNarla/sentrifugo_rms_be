@@ -24,6 +24,15 @@ public interface JobRequisitionRepository extends JpaRepository<JobRequisitionEn
     @Query("SELECT r FROM JobRequisitionEntity r WHERE r.status = :status ORDER BY r.title ASC")
     List<JobRequisitionEntity> findApprovedForDropdown(@Param("status") RequisitionStatus status);
 
+    /** Plant scope: requisition's own location or any position at that location. Null scope = all (Corporate). */
+    @Query("SELECT r FROM JobRequisitionEntity r WHERE r.status = :status AND " +
+            "(:scopeLocationId IS NULL OR r.locationId = :scopeLocationId OR EXISTS (" +
+            "SELECT 1 FROM JobPositionEntity p WHERE p.requisitionId = r.id AND p.locationId = :scopeLocationId)) " +
+            "ORDER BY r.title ASC")
+    List<JobRequisitionEntity> findApprovedForDropdownScoped(
+            @Param("status") RequisitionStatus status,
+            @Param("scopeLocationId") UUID scopeLocationId);
+
     @Query(value = "SELECT nextval('recruitment.requisition_code_seq')", nativeQuery = true)
     Long nextRequisitionCodeSeq();
 
@@ -38,7 +47,12 @@ public interface JobRequisitionRepository extends JpaRepository<JobRequisitionEn
             "(:month IS NULL OR MONTH(r.startDate) = :month) AND " +
             "(:jobTitle IS NULL OR EXISTS (SELECT 1 FROM JobPositionEntity p JOIN PositionTitleEntity pt ON pt.id = p.positionTitleId WHERE p.requisitionId = r.id AND pt.name = :jobTitle)) AND " +
             "(:department IS NULL OR EXISTS (SELECT 1 FROM JobPositionEntity p JOIN DepartmentEntity d ON d.id = p.departmentId WHERE p.requisitionId = r.id AND d.name = :department)) AND " +
-            "(:location IS NULL OR EXISTS (SELECT 1 FROM JobPositionEntity p JOIN LocationEntity l ON l.id = p.locationId WHERE p.requisitionId = r.id AND l.name = :location))")
+            "(:location IS NULL OR EXISTS (SELECT 1 FROM JobPositionEntity p JOIN LocationEntity l ON l.id = p.locationId WHERE p.requisitionId = r.id AND l.name = :location)) AND " +
+            // Plant scope (UAT_34): own-location header reqs always; other-header reqs that only
+            // contain this plant as a position (e.g. Corporate-created) only after APPROVED/FULFILLED.
+            "(:scopeLocationId IS NULL OR r.locationId = :scopeLocationId OR (" +
+            "(r.status = com.sentrifugo.rms.db.enums.RequisitionStatus.APPROVED OR r.status = com.sentrifugo.rms.db.enums.RequisitionStatus.FULFILLED) AND EXISTS (" +
+            "SELECT 1 FROM JobPositionEntity p2 WHERE p2.requisitionId = r.id AND p2.locationId = :scopeLocationId)))")
     Page<JobRequisitionEntity> search(
             @Param("search") String search,
             @Param("status") RequisitionStatus status,
@@ -48,6 +62,7 @@ public interface JobRequisitionRepository extends JpaRepository<JobRequisitionEn
             @Param("jobTitle") String jobTitle,
             @Param("department") String department,
             @Param("location") String location,
+            @Param("scopeLocationId") UUID scopeLocationId,
             Pageable pageable);
 
     @Query("SELECT DISTINCT YEAR(r.startDate) FROM JobRequisitionEntity r WHERE r.startDate IS NOT NULL ORDER BY 1 DESC")
@@ -58,10 +73,14 @@ public interface JobRequisitionRepository extends JpaRepository<JobRequisitionEn
     // status further narrows within that set when the approver picks a specific status filter.
     @Query("SELECT r FROM JobRequisitionEntity r WHERE r.status IN :allowedStatuses AND " +
             "(:status IS NULL OR r.status = :status) AND " +
-            "(:search IS NULL OR :search = '' OR LOWER(r.requisitionCode) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(r.title) LIKE LOWER(CONCAT('%', :search, '%')))")
+            "(:search IS NULL OR :search = '' OR LOWER(r.requisitionCode) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(r.title) LIKE LOWER(CONCAT('%', :search, '%'))) AND " +
+            "(:scopeLocationId IS NULL OR r.locationId = :scopeLocationId OR (" +
+            "(r.status = com.sentrifugo.rms.db.enums.RequisitionStatus.APPROVED OR r.status = com.sentrifugo.rms.db.enums.RequisitionStatus.FULFILLED) AND EXISTS (" +
+            "SELECT 1 FROM JobPositionEntity p WHERE p.requisitionId = r.id AND p.locationId = :scopeLocationId)))")
     Page<JobRequisitionEntity> searchForApproval(
             @Param("allowedStatuses") List<RequisitionStatus> allowedStatuses,
             @Param("status") RequisitionStatus status,
             @Param("search") String search,
+            @Param("scopeLocationId") UUID scopeLocationId,
             Pageable pageable);
 }

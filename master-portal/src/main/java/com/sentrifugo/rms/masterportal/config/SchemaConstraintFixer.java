@@ -60,7 +60,7 @@ public class SchemaConstraintFixer implements CommandLineRunner {
             jdbcTemplate.execute("""
                     ALTER TABLE recruitment.candidate_offers ADD CONSTRAINT candidate_offers_status_check CHECK (
                       status::text = ANY (ARRAY[
-                        'GENERATED','L1_PENDING','L2_PENDING','L1_REJECTED','L2_REJECTED',
+                        'GENERATED','L1_PENDING','L2_PENDING','L3_PENDING','L1_REJECTED','L2_REJECTED','L3_REJECTED',
                         'SENT','ACCEPTED','SENT_TO_ONBOARDING','REJECTED','EXPIRED'
                       ]::text[])
                     )
@@ -79,6 +79,55 @@ public class SchemaConstraintFixer implements CommandLineRunner {
 
         ensureMasterCodes();
         ensureHrmsMasterColumns();
+        ensureUserLocationColumns();
+        ensureApproverLocationColumns();
+        ensureRequisitionStatusCheck();
+    }
+
+    /** Plant scope (UAT_24/25): work location mirrored from HRMS BU onto hr.users. */
+    private void ensureUserLocationColumns() {
+        try {
+            jdbcTemplate.execute("""
+                    ALTER TABLE hr.users
+                      ADD COLUMN IF NOT EXISTS location_id uuid,
+                      ADD COLUMN IF NOT EXISTS location_hrms_id varchar(64),
+                      ADD COLUMN IF NOT EXISTS location_name varchar(255)
+                    """);
+            log.info("Ensured hr.users location scope columns");
+        } catch (Exception e) {
+            log.warn("Could not ensure hr.users location columns: {}", e.getMessage());
+        }
+    }
+
+    /** UAT_34: L1/L2 slots are per location. */
+    private void ensureApproverLocationColumns() {
+        try {
+            jdbcTemplate.execute("""
+                    ALTER TABLE hr.requisition_approvers
+                      ADD COLUMN IF NOT EXISTS location_id uuid,
+                      ADD COLUMN IF NOT EXISTS location_name varchar(255)
+                    """);
+            log.info("Ensured hr.requisition_approvers location columns");
+        } catch (Exception e) {
+            log.warn("Could not ensure approver location columns: {}", e.getMessage());
+        }
+    }
+
+    private void ensureRequisitionStatusCheck() {
+        try {
+            jdbcTemplate.execute("ALTER TABLE recruitment.job_requisitions DROP CONSTRAINT IF EXISTS job_requisitions_status_check");
+            jdbcTemplate.execute("""
+                    ALTER TABLE recruitment.job_requisitions ADD CONSTRAINT job_requisitions_status_check CHECK (
+                      status::text = ANY (ARRAY[
+                        'NEW','L1_PENDING','L2_PENDING','L3_PENDING','APPROVED',
+                        'L1_REJECTED','L2_REJECTED','L3_REJECTED','FULFILLED'
+                      ]::text[])
+                    )
+                    """);
+            log.info("Ensured job_requisitions_status_check includes L3");
+        } catch (Exception e) {
+            log.warn("Could not refresh job_requisitions_status_check: {}", e.getMessage());
+        }
     }
 
     /** HRMS sync columns + relax old constraints that conflict with unlinked designations. */

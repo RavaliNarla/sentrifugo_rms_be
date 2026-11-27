@@ -98,7 +98,7 @@ public class JobRequisitionController {
             @RequestParam(defaultValue = "10") int size) {
         RequisitionStatus statusEnum = (status == null || status.isBlank()) ? null : RequisitionStatus.valueOf(status);
         return ResponseEntity.ok(ApiResponse.ok(
-                jobRequisitionService.searchForApproval(false, search, statusEnum, page, size), "L1 requisitions fetched successfully"));
+                jobRequisitionService.searchForApproval("L1", search, statusEnum, page, size), "L1 requisitions fetched successfully"));
     }
 
     @Operation(summary = "L2 approval queue (server-side search/status-filter, paginated)")
@@ -110,7 +110,19 @@ public class JobRequisitionController {
             @RequestParam(defaultValue = "10") int size) {
         RequisitionStatus statusEnum = (status == null || status.isBlank()) ? null : RequisitionStatus.valueOf(status);
         return ResponseEntity.ok(ApiResponse.ok(
-                jobRequisitionService.searchForApproval(true, search, statusEnum, page, size), "L2 requisitions fetched successfully"));
+                jobRequisitionService.searchForApproval("L2", search, statusEnum, page, size), "L2 requisitions fetched successfully"));
+    }
+
+    @Operation(summary = "L3 approval queue — Corporate L1 for plant requisitions (UAT_34)")
+    @GetMapping("/l3-requisitions")
+    public ResponseEntity<ApiResponse<Page<JobRequisitionDTO>>> getForL3(
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        RequisitionStatus statusEnum = (status == null || status.isBlank()) ? null : RequisitionStatus.valueOf(status);
+        return ResponseEntity.ok(ApiResponse.ok(
+                jobRequisitionService.searchForApproval("L3", search, statusEnum, page, size), "L3 requisitions fetched successfully"));
     }
 
     @Operation(summary = "Submit one or more requisitions for L1 approval")

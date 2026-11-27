@@ -28,6 +28,12 @@ public class LoginResponse {
         private String email;
         private String role;
         private String employeeId;
+        /** Work location (HRMS BU) for plant scope. */
+        private UUID locationId;
+        private String locationHrmsId;
+        private String locationName;
+        /** True for Corporate Office — unrestricted location access. */
+        private boolean corporateAccess;
         private Map<String, Boolean> privileges;
     }
 }

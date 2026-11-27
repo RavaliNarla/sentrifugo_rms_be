@@ -27,6 +27,7 @@ public class CompensationService {
     );
 
     private final CandidateRepository candidateRepository;
+    private final PlantDataAccess plantDataAccess;
 
     @Transactional
     public void moveToCompensation(List<UUID> candidateIds) {
@@ -76,6 +77,7 @@ public class CompensationService {
     }
 
     public Page<CandidateDTO> getCompensationPool(UUID positionId, String searchText, int page, int size) {
+        plantDataAccess.assertPositionAccessible(positionId);
         Page<CandidateEntity> result = candidateRepository.search(positionId,
                 COMPENSATION_POOL_STATUSES, searchText, PageRequest.of(page, size));
         return result.map(this::toDto);

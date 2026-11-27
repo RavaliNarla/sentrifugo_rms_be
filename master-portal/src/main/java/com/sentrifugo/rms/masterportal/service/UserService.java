@@ -2,9 +2,13 @@ package com.sentrifugo.rms.masterportal.service;
 
 import com.sentrifugo.rms.common.exception.CommonException;
 import com.sentrifugo.rms.common.exception.ResourceNotFoundException;
+import com.sentrifugo.rms.common.service.UserLocationService;
+import com.sentrifugo.rms.common.util.LocationScope;
+import com.sentrifugo.rms.db.entity.LocationEntity;
 import com.sentrifugo.rms.db.entity.RequisitionApproverEntity;
 import com.sentrifugo.rms.db.entity.UserEntity;
 import com.sentrifugo.rms.db.enums.ApproverRole;
+import com.sentrifugo.rms.db.repository.LocationRepository;
 import com.sentrifugo.rms.db.repository.RequisitionApproverRepository;
 import com.sentrifugo.rms.db.repository.UserRepository;
 import com.sentrifugo.rms.masterportal.dto.UserDTO;
@@ -31,7 +35,9 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final RequisitionApproverRepository requisitionApproverRepository;
+    private final LocationRepository locationRepository;
     private final PasswordEncoder passwordEncoder;
+    private final UserLocationService userLocationService;
 
     public Page<UserDTO> getAll(String search, int page, int size) {
         Pageable pageable = PageRequest.of(page, size);
@@ -77,9 +83,12 @@ public class UserService {
                     .build();
             saved = userRepository.save(entity);
         }
+        if (dto.getLocationHrmsId() != null && !dto.getLocationHrmsId().isBlank()) {
+            saved = userLocationService.applyHrmsBusinessUnit(saved, dto.getLocationHrmsId(), dto.getLocationName());
+        }
 
         applyApproverAccess(saved.getId(), normalizeApproverAccess(dto.getApproverAccess(), APPROVER_NONE),
-                dto.getReplacementUserId(), true);
+                dto.getApproverLocationId(), dto.getReplacementUserId(), true);
         return toDto(saved);
     }
 
@@ -100,7 +109,7 @@ public class UserService {
 
         if (dto.getApproverAccess() != null) {
             applyApproverAccess(saved.getId(), normalizeApproverAccess(dto.getApproverAccess(), APPROVER_NONE),
-                    dto.getReplacementUserId(), true);
+                    dto.getApproverLocationId(), dto.getReplacementUserId(), true);
         }
         return toDto(saved);
     }
@@ -150,15 +159,18 @@ public class UserService {
     /**
      * @param required when true, {@code desired} must be NONE/L1/L2; used for add/update when client sent a value.
      */
-    private void applyApproverAccess(UUID userId, String desired, UUID replacementUserId, boolean required) {
+    private void applyApproverAccess(
+            UUID userId, String desired, UUID approverLocationId, UUID replacementUserId, boolean required) {
         if (!required && desired == null) {
             return;
         }
         String target = desired == null ? APPROVER_NONE : desired;
         Optional<RequisitionApproverEntity> currentOpt = requisitionApproverRepository.findByApproverId(userId);
         String current = currentOpt.map(row -> row.getApproverRole().name()).orElse(APPROVER_NONE);
+        UUID currentLoc = currentOpt.map(RequisitionApproverEntity::getLocationId).orElse(null);
 
-        if (current.equals(target)) {
+        if (current.equals(target)
+                && (APPROVER_NONE.equals(target) || (approverLocationId != null && approverLocationId.equals(currentLoc)))) {
             return;
         }
 
@@ -173,15 +185,22 @@ public class UserService {
             return;
         }
 
+        if (approverLocationId == null) {
+            throw new CommonException("Select a location for the " + target + " Approver slot.");
+        }
+        LocationEntity loc = locationRepository.findById(approverLocationId)
+                .orElseThrow(() -> new CommonException("Approver location was not found."));
+
         ApproverRole role = ApproverRole.valueOf(target);
-        assertSlotAvailable(role, userId);
+        assertSlotAvailable(role, approverLocationId, userId);
         if (currentOpt.isPresent()) {
-            // Should not happen after checks above; clear defensively.
             requisitionApproverRepository.delete(currentOpt.get());
         }
         requisitionApproverRepository.save(RequisitionApproverEntity.builder()
                 .approverId(userId)
                 .approverRole(role)
+                .locationId(loc.getId())
+                .locationName(loc.getName())
                 .build());
     }
 
@@ -201,23 +220,28 @@ public class UserService {
                     replacement.getName() + " is already an Approver. Choose someone who is not L1 or L2.");
         }
         ApproverRole role = current.getApproverRole();
-        // Soft-delete current holder's row, then give the slot to the replacement.
+        UUID locationId = current.getLocationId();
+        String locationName = current.getLocationName();
         requisitionApproverRepository.delete(current);
         requisitionApproverRepository.save(RequisitionApproverEntity.builder()
                 .approverId(replacement.getId())
                 .approverRole(role)
+                .locationId(locationId)
+                .locationName(locationName)
                 .build());
     }
 
-    private void assertSlotAvailable(ApproverRole role, UUID forUserId) {
-        List<RequisitionApproverEntity> holders = requisitionApproverRepository.findByApproverRole(role);
+    private void assertSlotAvailable(ApproverRole role, UUID locationId, UUID forUserId) {
+        List<RequisitionApproverEntity> holders =
+                requisitionApproverRepository.findByApproverRoleAndLocationId(role, locationId);
         for (RequisitionApproverEntity holder : holders) {
             if (!holder.getApproverId().equals(forUserId)) {
                 String name = userRepository.findById(holder.getApproverId())
                         .map(UserEntity::getName)
                         .orElse("another user");
+                String loc = holder.getLocationName() != null ? holder.getLocationName() : "this location";
                 throw new CommonException(
-                        labelFor(role) + " is already assigned to " + name + ".");
+                        labelFor(role) + " for " + loc + " is already assigned to " + name + ".");
             }
         }
     }
@@ -244,16 +268,22 @@ public class UserService {
     }
 
     private UserDTO toDto(UserEntity entity) {
-        String access = requisitionApproverRepository.findByApproverId(entity.getId())
-                .map(row -> row.getApproverRole().name())
-                .orElse(APPROVER_NONE);
+        Optional<RequisitionApproverEntity> slot = requisitionApproverRepository.findByApproverId(entity.getId());
+        String access = slot.map(row -> row.getApproverRole().name()).orElse(APPROVER_NONE);
+        LocationScope scope = LocationScope.of(entity);
         return UserDTO.builder()
                 .id(entity.getId())
                 .name(entity.getName())
                 .role(entity.getRole())
                 .email(entity.getEmail())
                 .employeeId(entity.getEmployeeId())
+                .locationId(entity.getLocationId())
+                .locationHrmsId(entity.getLocationHrmsId())
+                .locationName(entity.getLocationName())
+                .corporateAccess(scope.corporate())
                 .approverAccess(access)
+                .approverLocationId(slot.map(RequisitionApproverEntity::getLocationId).orElse(null))
+                .approverLocationName(slot.map(RequisitionApproverEntity::getLocationName).orElse(null))
                 .build();
     }
 }

@@ -3,6 +3,9 @@ package com.sentrifugo.rms.recruiterportal.service;
 import com.sentrifugo.rms.common.exception.CommonException;
 import com.sentrifugo.rms.common.exception.ResourceNotFoundException;
 import com.sentrifugo.rms.common.service.FileStorageService;
+import com.sentrifugo.rms.common.service.UserLocationService;
+import com.sentrifugo.rms.common.util.LocationScope;
+import com.sentrifugo.rms.common.util.SecurityUtils;
 import com.sentrifugo.rms.db.entity.*;
 import com.sentrifugo.rms.db.enums.EmploymentType;
 import com.sentrifugo.rms.db.enums.PositionStatus;
@@ -35,6 +38,9 @@ public class JobPositionService {
     private final CertificationRepository certificationRepository;
     private final ApprovedByRoleRepository approvedByRoleRepository;
     private final FileStorageService fileStorageService;
+    private final SecurityUtils securityUtils;
+    private final UserLocationService userLocationService;
+    private final PlantDataAccess plantDataAccess;
 
     private static final String APPROVAL_DOCS_FOLDER = "approval-docs";
 
@@ -49,6 +55,7 @@ public class JobPositionService {
         }
 
         applyRequisitionScope(requisition, dto);
+        applyPlantLocationScope(dto);
         validateMandatoryFields(dto);
         if (approvalDoc == null || approvalDoc.isEmpty()) {
             throw new CommonException("Upload Approval Email/Document is required.");
@@ -76,7 +83,9 @@ public class JobPositionService {
 
         JobRequisitionEntity requisition = jobRequisitionRepository.findById(entity.getRequisitionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Requisition not found"));
+        userLocationService.assertCanAccessLocation(securityUtils.getCurrentUser(), entity.getLocationId());
         applyRequisitionScope(requisition, dto);
+        applyPlantLocationScope(dto);
         validateMandatoryFields(dto);
         if ((approvalDoc == null || approvalDoc.isEmpty()) && entity.getApprovalDocUrl() == null) {
             throw new CommonException("Upload Approval Email/Document is required.");
@@ -161,6 +170,17 @@ public class JobPositionService {
         }
     }
 
+    /** Plant users may only create/edit positions for their own work location. */
+    private void applyPlantLocationScope(JobPositionDTO dto) {
+        dto.setLocationId(userLocationService.requireWritableLocationId(
+                securityUtils.getCurrentUser(), dto.getLocationId()));
+    }
+
+    private boolean visibleToCurrentUser(JobPositionEntity entity) {
+        LocationScope scope = LocationScope.of(securityUtils.getCurrentUser());
+        return scope.corporate() || scope.canAccessLocation(entity.getLocationId());
+    }
+
     private void validateMandatoryFields(JobPositionDTO dto) {
         if (dto.getDepartmentId() == null || dto.getLocationId() == null || dto.getPositionTitleId() == null
                 || dto.getJobDescription() == null || dto.getJobDescription().isBlank()) {
@@ -200,6 +220,7 @@ public class JobPositionService {
     public void delete(UUID id) {
         JobPositionEntity entity = jobPositionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Position not found"));
+        userLocationService.assertCanAccessLocation(securityUtils.getCurrentUser(), entity.getLocationId());
         if (entity.getStatus() != PositionStatus.NEW) {
             throw new CommonException("Only positions in NEW status (not yet submitted/approved) can be deleted.");
         }
@@ -207,20 +228,34 @@ public class JobPositionService {
     }
 
     public List<JobPositionDTO> getByRequisitionId(UUID requisitionId) {
+        JobRequisitionEntity requisition = jobRequisitionRepository.findById(requisitionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Requisition not found"));
+        if (!plantDataAccess.isRequisitionVisible(requisition)) {
+            return List.of();
+        }
         return jobPositionRepository.findByRequisitionId(requisitionId).stream()
+                .filter(this::visibleToCurrentUser)
                 .map(this::toDto)
                 .collect(Collectors.toList());
     }
 
     public List<JobPositionDTO> getActiveByRequisitionId(UUID requisitionId) {
+        JobRequisitionEntity requisition = jobRequisitionRepository.findById(requisitionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Requisition not found"));
+        if (!plantDataAccess.isRequisitionVisible(requisition)) {
+            return List.of();
+        }
         return jobPositionRepository.findByRequisitionIdAndStatus(requisitionId, PositionStatus.ACTIVE).stream()
+                .filter(this::visibleToCurrentUser)
                 .map(this::toDto)
                 .collect(Collectors.toList());
     }
 
     public JobPositionDTO getById(UUID id) {
-        return toDto(jobPositionRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Position not found")));
+        JobPositionEntity entity = jobPositionRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Position not found"));
+        userLocationService.assertCanAccessLocation(securityUtils.getCurrentUser(), entity.getLocationId());
+        return toDto(entity);
     }
 
     private JobPositionDTO toDto(JobPositionEntity entity) {

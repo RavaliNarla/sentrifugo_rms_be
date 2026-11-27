@@ -18,5 +18,9 @@ public class CurrentUserResponse {
     private String email;
     private String role;
     private String employeeId;
+    private UUID locationId;
+    private String locationHrmsId;
+    private String locationName;
+    private boolean corporateAccess;
     private Map<String, Boolean> privileges;
 }

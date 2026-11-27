@@ -33,4 +33,14 @@ public class RequisitionApproverEntity extends BaseEntity<UUID> {
     @Enumerated(EnumType.STRING)
     @Column(name = "approver_role", nullable = false)
     private ApproverRole approverRole;
+
+    /**
+     * Work location (BU) this L1/L2 slot covers. One L1 and one L2 per location (UAT_34).
+     * Corporate location's L1 also acts as L3 for plant requisitions.
+     */
+    @Column(name = "location_id", nullable = false)
+    private UUID locationId;
+
+    @Column(name = "location_name", length = 255)
+    private String locationName;
 }

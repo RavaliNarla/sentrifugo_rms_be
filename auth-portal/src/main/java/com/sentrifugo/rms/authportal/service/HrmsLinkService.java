@@ -8,6 +8,8 @@ import com.sentrifugo.rms.authportal.dto.HrmsAccessResponse;
 import com.sentrifugo.rms.authportal.dto.LoginResponse;
 import com.sentrifugo.rms.common.exception.CommonException;
 import com.sentrifugo.rms.common.service.JwtTokenService;
+import com.sentrifugo.rms.common.service.UserLocationService;
+import com.sentrifugo.rms.common.util.LocationScope;
 import com.sentrifugo.rms.common.util.SecurityUtils;
 import com.sentrifugo.rms.db.entity.UserEntity;
 import com.sentrifugo.rms.db.repository.UserRepository;
@@ -44,6 +46,7 @@ public class HrmsLinkService {
     private final UserRepository userRepository;
     private final JwtTokenService jwtTokenService;
     private final SecurityUtils securityUtils;
+    private final UserLocationService userLocationService;
     private final ObjectMapper objectMapper;
 
     @Value("${hrms.iam.base-url}")
@@ -77,23 +80,57 @@ public class HrmsLinkService {
 
     public LoginResponse enter(String authorization) {
         String token = bearer(authorization);
-        UserEntity user = matchRmsUser(identity(token))
+        SessionIdentity identity = identity(token);
+        UserEntity user = matchRmsUser(identity)
                 .filter(u -> visibleRole(u.getRole()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized for Recruitment."));
+        user = syncLocationFromIam(user, token, identity);
         String rmsToken = jwtTokenService.issueAccessToken(user);
         return LoginResponse.builder()
                 .accessToken(rmsToken)
                 .tokenType("Bearer")
                 .expiresInHours(jwtTokenService.getExpiryHours())
-                .user(LoginResponse.UserInfo.builder()
-                        .id(user.getId())
-                        .name(user.getName())
-                        .email(user.getEmail())
-                        .role(user.getRole())
-                        .employeeId(user.getEmployeeId())
-                        .privileges(securityUtils.getPrivileges(user.getId()))
-                        .build())
+                .user(toUserInfo(user))
                 .build();
+    }
+
+    private UserEntity syncLocationFromIam(UserEntity user, String accessToken, SessionIdentity identity) {
+        JsonNode row = findEmployeeRow(accessToken, identity.email(), identity.empCode());
+        if (row == null) {
+            return user;
+        }
+        String buId = firstText(row, "businessUnitId", "business_unit_id");
+        String buName = firstText(row, "businessUnitName", "business_unit_name");
+        return userLocationService.applyHrmsBusinessUnit(user, buId, buName);
+    }
+
+    private LoginResponse.UserInfo toUserInfo(UserEntity user) {
+        LocationScope scope = LocationScope.of(user);
+        return LoginResponse.UserInfo.builder()
+                .id(user.getId())
+                .name(user.getName())
+                .email(user.getEmail())
+                .role(user.getRole())
+                .employeeId(user.getEmployeeId())
+                .locationId(user.getLocationId())
+                .locationHrmsId(user.getLocationHrmsId())
+                .locationName(user.getLocationName())
+                .corporateAccess(scope.corporate())
+                .privileges(securityUtils.getPrivileges(user.getId()))
+                .build();
+    }
+
+    private JsonNode findEmployeeRow(String accessToken, String email, String empCode) {
+        for (JsonNode item : employeeRows(employees(accessToken, email))) {
+            String itemEmail = firstText(item, "workEmail", "work_email", "email");
+            String code = firstText(item, "empCode", "emp_code");
+            boolean emailOk = itemEmail != null && itemEmail.equalsIgnoreCase(email);
+            boolean codeOk = empCode != null && code != null && empCode.equalsIgnoreCase(code);
+            if (emailOk || codeOk) {
+                return item;
+            }
+        }
+        return null;
     }
 
     /** Validates the HRMS Bearer token with IAM (no RMS user match required). */
@@ -210,6 +247,10 @@ public class HrmsLinkService {
             card.put("email", email == null ? "" : email);
             String designation = firstText(row, "designationName", "designation_name", "designation");
             card.put("designation", designation == null ? "" : designation);
+            String buId = firstText(row, "businessUnitId", "business_unit_id");
+            String buName = firstText(row, "businessUnitName", "business_unit_name");
+            card.put("businessUnitId", buId == null ? "" : buId);
+            card.put("businessUnitName", buName == null ? "" : buName);
             items.add(card);
         }
         ObjectNode result = objectMapper.createObjectNode();
@@ -280,16 +321,18 @@ public class HrmsLinkService {
         var privileges = securityUtils.getPrivileges(user.getId());
         boolean l1 = Boolean.TRUE.equals(privileges.get("L1Approval"));
         boolean l2 = Boolean.TRUE.equals(privileges.get("L2Approval"));
-        if (l1 && l2) {
-            return "l1_approver,l2_approver";
-        }
+        boolean l3 = Boolean.TRUE.equals(privileges.get("L3Approval"));
+        java.util.List<String> parts = new java.util.ArrayList<>();
         if (l1) {
-            return "l1_approver";
+            parts.add("l1_approver");
         }
         if (l2) {
-            return "l2_approver";
+            parts.add("l2_approver");
         }
-        return null;
+        if (l3) {
+            parts.add("l3_approver");
+        }
+        return parts.isEmpty() ? null : String.join(",", parts);
     }
 
     private static boolean visibleRole(String role) {

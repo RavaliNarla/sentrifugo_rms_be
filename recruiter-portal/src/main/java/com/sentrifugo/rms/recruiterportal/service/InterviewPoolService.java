@@ -63,6 +63,7 @@ public class InterviewPoolService {
     private final SecurityUtils securityUtils;
     private final ObjectMapper objectMapper;
     private final RmsEmailTemplates emailTemplates;
+    private final PlantDataAccess plantDataAccess;
 
     private static final List<CandidateStatus> INTERVIEW_POOL_STATUSES =
             List.of(CandidateStatus.INVITE_SENT, CandidateStatus.SCHEDULED, CandidateStatus.DECLINED,
@@ -71,6 +72,7 @@ public class InterviewPoolService {
     /** round = optional round filter (R1, R2, ...); null = all rounds. */
     public Page<InterviewScheduleDTO> getInterviewPool(UUID positionId, List<CandidateStatus> statuses, Integer round,
                                                        String searchText, int page, int size) {
+        plantDataAccess.assertPositionAccessible(positionId);
         List<CandidateStatus> effectiveStatuses = statuses != null && !statuses.isEmpty() ? statuses : INTERVIEW_POOL_STATUSES;
         PageRequest pageRequest = PageRequest.of(page, size);
         Page<CandidateEntity> candidatesPage = round == null

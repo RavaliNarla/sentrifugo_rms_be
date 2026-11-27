@@ -12,5 +12,6 @@ public class RmsAdminDTO {
     private String name;
     private String email;
     private String employeeId;
+    private String locationName;
     private Boolean isActive;
 }

@@ -7,6 +7,7 @@ import com.sentrifugo.rms.authportal.dto.ResetPasswordRequest;
 import com.sentrifugo.rms.common.exception.CommonException;
 import com.sentrifugo.rms.common.service.JwtTokenService;
 import com.sentrifugo.rms.common.service.MailService;
+import com.sentrifugo.rms.common.util.LocationScope;
 import com.sentrifugo.rms.common.util.SecurityUtils;
 import com.sentrifugo.rms.db.entity.UserEntity;
 import com.sentrifugo.rms.db.repository.UserRepository;
@@ -46,6 +47,7 @@ public class AuthService {
         }
 
         String token = jwtTokenService.issueAccessToken(user);
+        LocationScope scope = LocationScope.of(user);
         return LoginResponse.builder()
                 .accessToken(token)
                 .tokenType("Bearer")
@@ -56,6 +58,10 @@ public class AuthService {
                         .email(user.getEmail())
                         .role(user.getRole())
                         .employeeId(user.getEmployeeId())
+                        .locationId(user.getLocationId())
+                        .locationHrmsId(user.getLocationHrmsId())
+                        .locationName(user.getLocationName())
+                        .corporateAccess(scope.corporate())
                         .privileges(securityUtils.getPrivileges(user.getId()))
                         .build())
                 .build();

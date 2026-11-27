@@ -29,6 +29,12 @@ public class UserDTO {
     /** HRMS employee code. Required when adding a user. */
     private String employeeId;
 
+    /** HRMS business-unit id — used when adding a user to set plant scope. */
+    private String locationHrmsId;
+    private String locationName;
+    private UUID locationId;
+    private Boolean corporateAccess;
+
     /** Unused for HRMS-linked users. Left for older update payloads. */
     private String password;
 
@@ -37,6 +43,13 @@ public class UserDTO {
      * On write: omit/null on update means leave unchanged; on add, null means NONE.
      */
     private String approverAccess;
+
+    /**
+     * Location (BU) for the L1/L2 slot — required when assigning L1 or L2 (UAT_34).
+     * One L1 and one L2 per location.
+     */
+    private UUID approverLocationId;
+    private String approverLocationName;
 
     /**
      * Required when clearing this user's L1/L2 slot (or deleting them while they hold one).

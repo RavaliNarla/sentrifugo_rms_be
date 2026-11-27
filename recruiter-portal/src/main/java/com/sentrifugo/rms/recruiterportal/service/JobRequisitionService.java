@@ -4,6 +4,8 @@ import com.sentrifugo.rms.common.exception.CommonException;
 import com.sentrifugo.rms.common.exception.ResourceNotFoundException;
 import com.sentrifugo.rms.common.service.MailService;
 import com.sentrifugo.rms.common.service.NotificationService;
+import com.sentrifugo.rms.common.service.UserLocationService;
+import com.sentrifugo.rms.common.util.LocationScope;
 import com.sentrifugo.rms.common.util.SecurityUtils;
 import com.sentrifugo.rms.db.entity.DepartmentEntity;
 import com.sentrifugo.rms.db.entity.JobPositionEntity;
@@ -63,15 +65,55 @@ public class JobRequisitionService {
     private final RequisitionApprovalHistoryRepository approvalHistoryRepository;
     private final UserRepository userRepository;
     private final SecurityUtils securityUtils;
+    private final UserLocationService userLocationService;
     private final MailService mailService;
     private final NotificationService notificationService;
     private final RmsEmailTemplates emailTemplates;
+
+    /**
+     * Null = Corporate (no filter). Plant users pass their location UUID.
+     * Unsynced plant users get a never-matching sentinel so JPQL {@code IS NULL} does not open all rows.
+     */
+    private static final UUID NO_PLANT_MATCH = UUID.fromString("00000000-0000-0000-0000-000000000000");
+
+    private UUID plantScopeLocationId() {
+        LocationScope scope = LocationScope.of(securityUtils.getCurrentUser());
+        if (scope.corporate()) {
+            return null;
+        }
+        return scope.locationId() != null ? scope.locationId() : NO_PLANT_MATCH;
+    }
+
+    private void assertRequisitionVisible(JobRequisitionEntity entity) {
+        LocationScope scope = LocationScope.of(securityUtils.getCurrentUser());
+        if (scope.corporate()) {
+            return;
+        }
+        if (scope.locationId() == null) {
+            throw new CommonException("Your work location is not set. Re-enter Recruitment from HRMS.");
+        }
+        // Own-location header: plant owns the approval path — always visible.
+        if (scope.locationId().equals(entity.getLocationId())) {
+            return;
+        }
+        // Corporate (or other) header that only includes this plant as a position:
+        // visible only after APPROVED so plant users cannot submit/approve the wrong L1/L2 path.
+        boolean hasPlantPosition = jobPositionRepository.findByRequisitionId(entity.getId()).stream()
+                .anyMatch(p -> scope.locationId().equals(p.getLocationId()));
+        if (hasPlantPosition
+                && (entity.getStatus() == RequisitionStatus.APPROVED
+                || entity.getStatus() == RequisitionStatus.FULFILLED)) {
+            return;
+        }
+        throw new CommonException("That requisition is outside your plant scope.");
+    }
 
     @Transactional
     public JobRequisitionDTO create(JobRequisitionDTO dto) {
         validateDates(dto);
         UUID departmentId = blankToNull(dto.getDepartmentId());
-        UUID locationId = blankToNull(dto.getLocationId());
+        UUID locationId = userLocationService.requireWritableLocationId(
+                securityUtils.getCurrentUser(), blankToNull(dto.getLocationId()));
         String deptCode = resolveDepartmentCode(departmentId);
         String locCode = resolveLocationCode(locationId);
         JobRequisitionEntity entity = JobRequisitionEntity.builder()
@@ -115,6 +157,7 @@ public class JobRequisitionService {
     public JobRequisitionDTO update(UUID id, JobRequisitionDTO dto) {
         JobRequisitionEntity entity = jobRequisitionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Requisition not found"));
+        assertRequisitionVisible(entity);
         if (entity.getStatus() != RequisitionStatus.NEW
                 && entity.getStatus() != RequisitionStatus.L1_REJECTED
                 && entity.getStatus() != RequisitionStatus.L2_REJECTED) {
@@ -148,6 +191,7 @@ public class JobRequisitionService {
     public void delete(UUID id) {
         JobRequisitionEntity entity = jobRequisitionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Requisition not found"));
+        assertRequisitionVisible(entity);
         if (entity.getStatus() != RequisitionStatus.NEW) {
             throw new CommonException("Only requisitions in NEW status (not yet submitted/approved) can be deleted.");
         }
@@ -156,13 +200,14 @@ public class JobRequisitionService {
     }
 
     public JobRequisitionDTO getById(UUID id) {
-        return toDto(jobRequisitionRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Requisition not found")));
+        JobRequisitionEntity entity = jobRequisitionRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Requisition not found"));
+        assertRequisitionVisible(entity);
+        return toDto(entity);
     }
 
     public Page<JobRequisitionDTO> getAll(int page, int size) {
-        return jobRequisitionRepository.findAllByOrderByCreatedDateDesc(PageRequest.of(page, size))
-                .map(this::toDto);
+        return search(null, null, null, null, null, null, null, null, page, size);
     }
 
     /** Drives the Job Postings screen: server-side search/filter/sort/pagination, newest first. */
@@ -170,22 +215,33 @@ public class JobRequisitionService {
                                            Integer month, String jobTitle, String department, String location,
                                            int page, int size) {
         PageRequest pageRequest = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdDate"));
-        return jobRequisitionRepository.search(search, status, yearFrom, yearTo, month, jobTitle, department, location, pageRequest)
+        return jobRequisitionRepository.search(
+                        search, status, yearFrom, yearTo, month, jobTitle, department, location,
+                        plantScopeLocationId(), pageRequest)
                 .map(this::toDto);
     }
 
     /** Distinct values (across all requisitions/positions) for the Job Postings filter dropdowns. */
     public RequisitionFilterOptionsDTO getFilterOptions() {
+        UUID scopeLoc = plantScopeLocationId();
+        List<String> locations = jobPositionRepository.findDistinctLocationNames();
+        if (scopeLoc != null) {
+            String myName = securityUtils.getCurrentUser().getLocationName();
+            locations = locations.stream()
+                    .filter(n -> myName != null && myName.equalsIgnoreCase(n))
+                    .collect(Collectors.toList());
+        }
         return RequisitionFilterOptionsDTO.builder()
                 .years(jobRequisitionRepository.findDistinctStartYears())
                 .jobTitles(jobPositionRepository.findDistinctPositionTitleNames())
                 .departments(jobPositionRepository.findDistinctDepartmentNames())
-                .locations(jobPositionRepository.findDistinctLocationNames())
+                .locations(locations)
                 .build();
     }
 
     public List<JobRequisitionDTO> getApprovedForDropdown() {
-        return jobRequisitionRepository.findApprovedForDropdown(RequisitionStatus.APPROVED).stream()
+        return jobRequisitionRepository
+                .findApprovedForDropdownScoped(RequisitionStatus.APPROVED, plantScopeLocationId()).stream()
                 .map(this::toDto)
                 .collect(Collectors.toList());
     }
@@ -193,16 +249,56 @@ public class JobRequisitionService {
     // Statuses visible at each approval level - decided requisitions stay visible with their final
     // status (mirrors Job Postings), not just ones still awaiting this approver's action.
     private static final List<RequisitionStatus> L1_VISIBLE_STATUSES = List.of(
-            RequisitionStatus.L1_PENDING, RequisitionStatus.L2_PENDING,
-            RequisitionStatus.APPROVED, RequisitionStatus.L1_REJECTED, RequisitionStatus.L2_REJECTED);
+            RequisitionStatus.L1_PENDING, RequisitionStatus.L2_PENDING, RequisitionStatus.L3_PENDING,
+            RequisitionStatus.APPROVED, RequisitionStatus.L1_REJECTED, RequisitionStatus.L2_REJECTED,
+            RequisitionStatus.L3_REJECTED);
     private static final List<RequisitionStatus> L2_VISIBLE_STATUSES = List.of(
-            RequisitionStatus.L2_PENDING, RequisitionStatus.APPROVED, RequisitionStatus.L2_REJECTED);
+            RequisitionStatus.L2_PENDING, RequisitionStatus.L3_PENDING,
+            RequisitionStatus.APPROVED, RequisitionStatus.L2_REJECTED, RequisitionStatus.L3_REJECTED);
+    private static final List<RequisitionStatus> L3_VISIBLE_STATUSES = List.of(
+            RequisitionStatus.L3_PENDING, RequisitionStatus.APPROVED, RequisitionStatus.L3_REJECTED);
 
-    /** Drives the Requisition Approvals screen: server-side search/status-filter/pagination, newest first. */
-    public Page<JobRequisitionDTO> searchForApproval(boolean isL2, String search, RequisitionStatus status, int page, int size) {
-        List<RequisitionStatus> allowedStatuses = isL2 ? L2_VISIBLE_STATUSES : L1_VISIBLE_STATUSES;
+    /**
+     * Requisition Approvals queue. L1/L2 are scoped to the caller's approver location;
+     * L3 (Corporate L1) sees plant requisitions awaiting Corporate L1.
+     */
+    public Page<JobRequisitionDTO> searchForApproval(String level, String search, RequisitionStatus status, int page, int size) {
+        String lvl = level == null ? "L1" : level.trim().toUpperCase();
+        UUID currentUserId = securityUtils.getCurrentUserId();
+        RequisitionApproverEntity approver = requisitionApproverRepository.findByApproverId(currentUserId)
+                .orElseThrow(() -> new CommonException("You are not configured as an L1/L2 approver."));
+
+        List<RequisitionStatus> allowedStatuses;
+        UUID scopeLoc;
+        if ("L3".equals(lvl)) {
+            if (approver.getApproverRole() != ApproverRole.L1 || !isCorporateApproverLocation(approver)) {
+                throw new CommonException("Only Corporate L1 can open the L3 approval queue.");
+            }
+            allowedStatuses = L3_VISIBLE_STATUSES;
+            scopeLoc = null; // plant L3_PENDING rows only (corporate reqs never enter L3)
+        } else if ("L2".equals(lvl)) {
+            if (approver.getApproverRole() != ApproverRole.L2) {
+                throw new CommonException("You are not configured as an L2 approver.");
+            }
+            allowedStatuses = L2_VISIBLE_STATUSES;
+            scopeLoc = approver.getLocationId();
+        } else {
+            if (approver.getApproverRole() != ApproverRole.L1) {
+                throw new CommonException("You are not configured as an L1 approver.");
+            }
+            allowedStatuses = L1_VISIBLE_STATUSES;
+            scopeLoc = approver.getLocationId();
+        }
+
         PageRequest pageRequest = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdDate"));
-        return jobRequisitionRepository.searchForApproval(allowedStatuses, status, search, pageRequest).map(this::toDto);
+        return jobRequisitionRepository
+                .searchForApproval(allowedStatuses, status, search, scopeLoc, pageRequest)
+                .map(this::toDto);
+    }
+
+    /** @deprecated use {@link #searchForApproval(String, String, RequisitionStatus, int, int)} */
+    public Page<JobRequisitionDTO> searchForApproval(boolean isL2, String search, RequisitionStatus status, int page, int size) {
+        return searchForApproval(isL2 ? "L2" : "L1", search, status, page, size);
     }
 
     /** SCL_53: chronological approval trail for the Job Postings history modal. */
@@ -228,9 +324,11 @@ public class JobRequisitionService {
 
         List<JobRequisitionEntity> requisitions = jobRequisitionRepository.findAllById(requisitionIds);
         for (JobRequisitionEntity requisition : requisitions) {
+            assertRequisitionVisible(requisition);
             if (requisition.getStatus() != RequisitionStatus.NEW
                     && requisition.getStatus() != RequisitionStatus.L1_REJECTED
-                    && requisition.getStatus() != RequisitionStatus.L2_REJECTED) {
+                    && requisition.getStatus() != RequisitionStatus.L2_REJECTED
+                    && requisition.getStatus() != RequisitionStatus.L3_REJECTED) {
                 throw new CommonException("Requisition '" + requisition.getTitle() + "' cannot be submitted from its current state.");
             }
             if (jobPositionRepository.findByRequisitionId(requisition.getId()).isEmpty()) {
@@ -245,7 +343,8 @@ public class JobRequisitionService {
         }
         jobRequisitionRepository.saveAll(requisitions);
         for (JobRequisitionEntity req : requisitions) {
-            notifyApproversBothLevels(resolveRequisitionHiringDetails(req));
+            notifyApproversForLocation(ApproverRole.L1, req.getLocationId(),
+                    resolveRequisitionHiringDetails(req), "L1");
         }
 
         // Build in-app notifications after status save; emails are async and do not block this API.
@@ -269,26 +368,50 @@ public class JobRequisitionService {
         RequisitionApproverEntity approver = requisitionApproverRepository.findByApproverId(currentUserId)
                 .orElseThrow(() -> new CommonException("You are not configured as an L1/L2 approver."));
         String actorName = resolveUserName(currentUserId);
+        boolean corporateL1 = approver.getApproverRole() == ApproverRole.L1 && isCorporateApproverLocation(approver);
 
         List<JobRequisitionEntity> requisitions = jobRequisitionRepository.findAllById(request.getRequisitionIds());
 
         for (JobRequisitionEntity requisition : requisitions) {
-            if (approver.getApproverRole() == ApproverRole.L1) {
-                if (requisition.getStatus() != RequisitionStatus.L1_PENDING) {
+            boolean corporateReq = isCorporateRequisition(requisition);
+            RequisitionStatus before = requisition.getStatus();
+
+            if (before == RequisitionStatus.L3_PENDING) {
+                // Plant flow L3 = Corporate L1
+                if (!corporateL1) {
+                    throw new CommonException("Only Corporate L1 can decide L3 for plant requisitions.");
+                }
+                if (corporateReq) {
+                    throw new CommonException("Corporate requisitions do not use L3.");
+                }
+                requisition.setStatus(request.isApprove() ? RequisitionStatus.APPROVED : RequisitionStatus.L3_REJECTED);
+                if (request.isApprove()) {
+                    activatePositions(requisition.getId());
+                }
+            } else if (approver.getApproverRole() == ApproverRole.L1) {
+                if (before != RequisitionStatus.L1_PENDING) {
                     throw new CommonException("Requisition '" + requisition.getTitle() + "' is not awaiting L1 approval.");
                 }
+                assertApproverLocationMatches(approver, requisition);
                 requisition.setStatus(request.isApprove() ? RequisitionStatus.L2_PENDING : RequisitionStatus.L1_REJECTED);
-            } else {
-                if (requisition.getStatus() != RequisitionStatus.L2_PENDING) {
+            } else if (approver.getApproverRole() == ApproverRole.L2) {
+                if (before != RequisitionStatus.L2_PENDING) {
                     throw new CommonException("Requisition '" + requisition.getTitle() + "' is not awaiting L2 approval.");
                 }
-                requisition.setStatus(request.isApprove() ? RequisitionStatus.APPROVED : RequisitionStatus.L2_REJECTED);
+                assertApproverLocationMatches(approver, requisition);
                 if (request.isApprove()) {
-                    jobPositionRepository.findByRequisitionId(requisition.getId()).forEach(position -> {
-                        position.setStatus(com.sentrifugo.rms.db.enums.PositionStatus.ACTIVE);
-                        jobPositionRepository.save(position);
-                    });
+                    if (corporateReq) {
+                        requisition.setStatus(RequisitionStatus.APPROVED);
+                        activatePositions(requisition.getId());
+                    } else {
+                        // Plant: next is Corporate L1 as L3
+                        requisition.setStatus(RequisitionStatus.L3_PENDING);
+                    }
+                } else {
+                    requisition.setStatus(RequisitionStatus.L2_REJECTED);
                 }
+            } else {
+                throw new CommonException("Unsupported approver role.");
             }
             requisition.setComments(request.getComments());
             recordHistory(requisition.getId(), currentUserId, actorName, requisition.getStatus().name(), request.getComments());
@@ -299,37 +422,96 @@ public class JobRequisitionService {
             List<UUID> owners = resolveOwnerRecipients(req);
             RmsEmailTemplates.HiringDetails details = resolveRequisitionHiringDetails(req);
             String code = req.getRequisitionCode() != null ? req.getRequisitionCode() : req.getTitle();
-            if (approver.getApproverRole() == ApproverRole.L1) {
-                if (request.isApprove()) {
-                    notifyUsersAboutDecision(ApproverRole.L2, owners, "L1", true, "Awaiting your L2 approval.", details);
-                    notificationService.notifyAdminsAndRecruitersInApp(
-                            NotificationService.TYPE_REQUISITION_APPROVED,
-                            "Requisition approved at L1 — awaiting L2: " + code + ".",
-                            currentUserId);
-                } else {
-                    notifyUsersAboutDecision(null, owners, "L1", false, "The requisition was rejected at L1.", details);
-                    notificationService.notifyAdminsAndRecruitersInApp(
-                            NotificationService.TYPE_REQUISITION_REJECTED,
-                            "Requisition rejected at L1: " + code + ".",
-                            currentUserId);
-                }
-            } else {
-                notifyUsersAboutDecision(null, owners, "L2", request.isApprove(),
-                        request.isApprove() ? "The requisition is now approved." : "The requisition was rejected at L2.",
-                        details);
-                if (request.isApprove()) {
-                    notificationService.notifyAdminsAndRecruitersInApp(
-                            NotificationService.TYPE_REQUISITION_APPROVED,
-                            "Requisition approved: " + code + ".",
-                            currentUserId);
-                } else {
-                    notificationService.notifyAdminsAndRecruitersInApp(
-                            NotificationService.TYPE_REQUISITION_REJECTED,
-                            "Requisition rejected at L2: " + code + ".",
-                            currentUserId);
-                }
+            RequisitionStatus st = req.getStatus();
+            if (st == RequisitionStatus.L2_PENDING) {
+                notifyUsersAboutDecision(ApproverRole.L2, req.getLocationId(), owners, "L1", true,
+                        "Awaiting your L2 approval.", details);
+                notificationService.notifyAdminsAndRecruitersInApp(
+                        NotificationService.TYPE_REQUISITION_APPROVED,
+                        "Requisition approved at L1 — awaiting L2: " + code + ".",
+                        currentUserId);
+            } else if (st == RequisitionStatus.L3_PENDING) {
+                UUID corporateLoc = resolveCorporateLocationId();
+                notifyUsersAboutDecision(ApproverRole.L1, corporateLoc, owners, "L2", true,
+                        "Awaiting Corporate L1 (L3) approval.", details);
+                notificationService.notifyAdminsAndRecruitersInApp(
+                        NotificationService.TYPE_REQUISITION_APPROVED,
+                        "Requisition approved at L2 — awaiting L3 (Corporate L1): " + code + ".",
+                        currentUserId);
+            } else if (st == RequisitionStatus.APPROVED) {
+                String level = beforeWasL3(request, req) ? "L3" : "L2";
+                notifyUsersAboutDecision(null, null, owners, level, true, "The requisition is now approved.", details);
+                notificationService.notifyAdminsAndRecruitersInApp(
+                        NotificationService.TYPE_REQUISITION_APPROVED,
+                        "Requisition approved: " + code + ".",
+                        currentUserId);
+            } else if (st == RequisitionStatus.L1_REJECTED) {
+                notifyUsersAboutDecision(null, null, owners, "L1", false, "The requisition was rejected at L1.", details);
+                notificationService.notifyAdminsAndRecruitersInApp(
+                        NotificationService.TYPE_REQUISITION_REJECTED,
+                        "Requisition rejected at L1: " + code + ".", currentUserId);
+            } else if (st == RequisitionStatus.L2_REJECTED) {
+                notifyUsersAboutDecision(null, null, owners, "L2", false, "The requisition was rejected at L2.", details);
+                notificationService.notifyAdminsAndRecruitersInApp(
+                        NotificationService.TYPE_REQUISITION_REJECTED,
+                        "Requisition rejected at L2: " + code + ".", currentUserId);
+            } else if (st == RequisitionStatus.L3_REJECTED) {
+                notifyUsersAboutDecision(null, null, owners, "L3", false, "The requisition was rejected at L3 (Corporate L1).", details);
+                notificationService.notifyAdminsAndRecruitersInApp(
+                        NotificationService.TYPE_REQUISITION_REJECTED,
+                        "Requisition rejected at L3: " + code + ".", currentUserId);
             }
         }
+    }
+
+    private static boolean beforeWasL3(ApprovalActionRequest request, JobRequisitionEntity req) {
+        // After approve, APPROVED from L3_PENDING vs L2_PENDING (corporate) — use history would be cleaner;
+        // for messaging, Corporate L2→APPROVED is "L2"; plant L3→APPROVED is "L3". Detect via location.
+        return !LocationScope.isCorporateLocation(req.getLocationName(), null) && request.isApprove();
+    }
+
+    private void activatePositions(UUID requisitionId) {
+        jobPositionRepository.findByRequisitionId(requisitionId).forEach(position -> {
+            position.setStatus(com.sentrifugo.rms.db.enums.PositionStatus.ACTIVE);
+            jobPositionRepository.save(position);
+        });
+    }
+
+    private void assertApproverLocationMatches(RequisitionApproverEntity approver, JobRequisitionEntity requisition) {
+        if (approver.getLocationId() == null || requisition.getLocationId() == null
+                || !approver.getLocationId().equals(requisition.getLocationId())) {
+            throw new CommonException(
+                    "You can only approve requisitions for your assigned location ("
+                            + (approver.getLocationName() != null ? approver.getLocationName() : "unknown") + ").");
+        }
+    }
+
+    private boolean isCorporateRequisition(JobRequisitionEntity requisition) {
+        if (requisition.getLocationId() != null) {
+            LocationEntity loc = locationRepository.findById(requisition.getLocationId()).orElse(null);
+            if (loc != null) {
+                return LocationScope.isCorporateLocation(loc.getName(), loc.getCode());
+            }
+        }
+        return LocationScope.isCorporateLocation(requisition.getLocationName(), null);
+    }
+
+    private boolean isCorporateApproverLocation(RequisitionApproverEntity approver) {
+        if (approver.getLocationId() != null) {
+            LocationEntity loc = locationRepository.findById(approver.getLocationId()).orElse(null);
+            if (loc != null) {
+                return LocationScope.isCorporateLocation(loc.getName(), loc.getCode());
+            }
+        }
+        return LocationScope.isCorporateLocation(approver.getLocationName(), null);
+    }
+
+    private UUID resolveCorporateLocationId() {
+        return locationRepository.findAll().stream()
+                .filter(l -> LocationScope.isCorporateLocation(l.getName(), l.getCode()))
+                .map(LocationEntity::getId)
+                .findFirst()
+                .orElse(null);
     }
 
     private RmsEmailTemplates.HiringDetails resolveRequisitionHiringDetails(JobRequisitionEntity req) {
@@ -409,12 +591,14 @@ public class JobRequisitionService {
         return userRepository.findById(userId).map(UserEntity::getName).orElse("Unknown");
     }
 
-    private void notifyApprover(ApproverRole role, RmsEmailTemplates.HiringDetails details, String level) {
+    private void notifyApproversForLocation(
+            ApproverRole role, UUID locationId, RmsEmailTemplates.HiringDetails details, String level) {
         try {
-            List<RequisitionApproverEntity> approvers = requisitionApproverRepository.findByApproverRole(role);
+            List<RequisitionApproverEntity> approvers = locationId == null
+                    ? requisitionApproverRepository.findByApproverRole(role)
+                    : requisitionApproverRepository.findByApproverRoleAndLocationId(role, locationId);
             for (RequisitionApproverEntity approver : approvers) {
-                Optional<UserEntity> user = userRepository.findById(approver.getApproverId());
-                user.ifPresent(u -> {
+                userRepository.findById(approver.getApproverId()).ifPresent(u -> {
                     if (u.getEmail() != null) {
                         emailTemplates.sendAsync(u.getEmail(),
                                 emailTemplates.approverSubmission(u.getName(), "Requisition", level, details));
@@ -426,18 +610,17 @@ public class JobRequisitionService {
         }
     }
 
-    private void notifyApproversBothLevels(RmsEmailTemplates.HiringDetails details) {
-        notifyApprover(ApproverRole.L1, details, "L1");
-        notifyApprover(ApproverRole.L2, details, "L2");
-    }
-
-    private void notifyUsersAboutDecision(ApproverRole nextRoleOrNull, Collection<UUID> ownerIds,
-                                          String decidedByLevel, boolean approved, String nextHint,
-                                          RmsEmailTemplates.HiringDetails details) {
+    private void notifyUsersAboutDecision(
+            ApproverRole nextRoleOrNull, UUID nextRoleLocationId, Collection<UUID> ownerIds,
+            String decidedByLevel, boolean approved, String nextHint,
+            RmsEmailTemplates.HiringDetails details) {
         try {
             Set<String> sentEmails = new HashSet<>();
             if (nextRoleOrNull != null) {
-                for (RequisitionApproverEntity approver : requisitionApproverRepository.findByApproverRole(nextRoleOrNull)) {
+                List<RequisitionApproverEntity> next = nextRoleLocationId == null
+                        ? requisitionApproverRepository.findByApproverRole(nextRoleOrNull)
+                        : requisitionApproverRepository.findByApproverRoleAndLocationId(nextRoleOrNull, nextRoleLocationId);
+                for (RequisitionApproverEntity approver : next) {
                     userRepository.findById(approver.getApproverId()).ifPresent(u -> {
                         if (u.getEmail() != null && sentEmails.add(u.getEmail().trim().toLowerCase())) {
                             emailTemplates.sendAsync(u.getEmail(), emailTemplates.approvalDecisionNotice(

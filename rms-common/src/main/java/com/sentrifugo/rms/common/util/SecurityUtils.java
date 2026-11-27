@@ -8,6 +8,7 @@ import com.sentrifugo.rms.db.enums.UserRole;
 import com.sentrifugo.rms.db.repository.InterviewPanelMemberRepository;
 import com.sentrifugo.rms.db.repository.InterviewRoundMetaRepository;
 import com.sentrifugo.rms.db.repository.InterviewScheduleRepository;
+import com.sentrifugo.rms.db.repository.LocationRepository;
 import com.sentrifugo.rms.db.repository.RequisitionApproverRepository;
 import com.sentrifugo.rms.db.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +27,7 @@ public class SecurityUtils {
 
     private final UserRepository userRepository;
     private final RequisitionApproverRepository requisitionApproverRepository;
+    private final LocationRepository locationRepository;
     private final InterviewPanelMemberRepository interviewPanelMemberRepository;
     private final InterviewScheduleRepository interviewScheduleRepository;
     private final InterviewRoundMetaRepository interviewRoundMetaRepository;
@@ -60,6 +62,7 @@ public class SecurityUtils {
         privileges.put("Interview", false);
         privileges.put("L1Approval", false);
         privileges.put("L2Approval", false);
+        privileges.put("L3Approval", false);
         privileges.put("Dashboard", false);
 
         UserEntity user = userRepository.findById(userId).orElse(null);
@@ -92,6 +95,19 @@ public class SecurityUtils {
             privileges.put("JobPostings", true);
             if (approver.get().getApproverRole() == ApproverRole.L1) {
                 privileges.put("L1Approval", true);
+                // Corporate L1 also owns plant L3 (UAT_34)
+                String locName = approver.get().getLocationName();
+                String locCode = null;
+                if (approver.get().getLocationId() != null) {
+                    var loc = locationRepository.findById(approver.get().getLocationId()).orElse(null);
+                    if (loc != null) {
+                        locName = loc.getName();
+                        locCode = loc.getCode();
+                    }
+                }
+                if (LocationScope.isCorporateLocation(locName, locCode)) {
+                    privileges.put("L3Approval", true);
+                }
             } else if (approver.get().getApproverRole() == ApproverRole.L2) {
                 privileges.put("L2Approval", true);
             }

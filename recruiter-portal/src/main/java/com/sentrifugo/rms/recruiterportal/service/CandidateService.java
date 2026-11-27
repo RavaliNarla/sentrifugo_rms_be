@@ -57,6 +57,7 @@ public class CandidateService {
     private final CandidateOfferRepository candidateOfferRepository;
     private final FileStorageService fileStorageService;
     private final RmsEmailTemplates emailTemplates;
+    private final PlantDataAccess plantDataAccess;
 
     @Value("${app.company.name:Sagar Cements Limited}")
     private String companyName;
@@ -79,6 +80,7 @@ public class CandidateService {
      */
     @Transactional
     public CandidateDTO add(CandidateDTO dto, MultipartFile resume, MultipartFile idProof, MultipartFile photo, boolean requireResume) {
+        plantDataAccess.assertPositionAccessible(dto.getPositionId());
         JobPositionEntity position = jobPositionRepository.findById(dto.getPositionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Position not found"));
 
@@ -134,6 +136,7 @@ public class CandidateService {
     public CandidateDTO update(UUID id, CandidateDTO dto, MultipartFile resume, MultipartFile idProof, MultipartFile photo) {
         CandidateEntity entity = candidateRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Candidate not found"));
+        plantDataAccess.assertPositionAccessible(entity.getPositionId());
         if (!EDITABLE_STATUSES.contains(entity.getStatus())) {
             throw new CommonException("Only newly-added candidates can be edited.");
         }
@@ -186,6 +189,7 @@ public class CandidateService {
     public void delete(UUID id) {
         CandidateEntity entity = candidateRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Candidate not found"));
+        plantDataAccess.assertPositionAccessible(entity.getPositionId());
         if (!EDITABLE_STATUSES.contains(entity.getStatus())) {
             throw new CommonException("Only newly-added candidates can be deleted.");
         }
@@ -295,6 +299,7 @@ public class CandidateService {
     /** offerStatus (optional): an OfferStatus name, or NOT_GENERATED for candidates without an offer. */
     public Page<CandidateDTO> search(UUID positionId, List<CandidateStatus> statuses, String searchText,
                                      String offerStatus, int page, int size) {
+        plantDataAccess.assertPositionAccessible(positionId);
         PageRequest pageRequest = PageRequest.of(page, size);
         Page<CandidateEntity> result;
         if (offerStatus == null || offerStatus.isBlank()) {
@@ -309,8 +314,10 @@ public class CandidateService {
     }
 
     public CandidateDTO getById(UUID id) {
-        return toDto(candidateRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Candidate not found")));
+        CandidateEntity entity = candidateRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Candidate not found"));
+        plantDataAccess.assertPositionAccessible(entity.getPositionId());
+        return toDto(entity);
     }
 
     /**
@@ -322,6 +329,7 @@ public class CandidateService {
     public void decide(UUID id, ShortlistDecisionRequest.Decision decision) {
         CandidateEntity entity = candidateRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Candidate not found"));
+        plantDataAccess.assertPositionAccessible(entity.getPositionId());
 
         if (!SHORTLIST_DECISION_ALLOWED.contains(entity.getStatus())) {
             throw new CommonException(

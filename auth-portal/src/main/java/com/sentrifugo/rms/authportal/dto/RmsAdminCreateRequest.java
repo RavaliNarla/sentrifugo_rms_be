@@ -16,4 +16,9 @@ public class RmsAdminCreateRequest {
 
     @NotBlank(message = "Employee Id from HRMS is required")
     private String employeeId;
+
+    /** HRMS business-unit id — used to stamp work location and enforce Corporate-only Admins (UAT_34). */
+    private String locationHrmsId;
+
+    private String locationName;
 }

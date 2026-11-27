@@ -38,6 +38,19 @@ public class UserEntity extends BaseEntity<UUID> {
     @Column(name = "employee_id", unique = true, length = 32)
     private String employeeId;
 
+    /**
+     * Work location = HRMS business unit, mirrored from {@code common.locations}.
+     * Used for plant-level data scope (UAT_24/25). Null until synced from IAM.
+     */
+    @Column(name = "location_id")
+    private UUID locationId;
+
+    @Column(name = "location_hrms_id", length = 64)
+    private String locationHrmsId;
+
+    @Column(name = "location_name", length = 255)
+    private String locationName;
+
     /** BCrypt hash — never returned in API responses. */
     @Column(name = "password_hash", length = 100)
     private String passwordHash;

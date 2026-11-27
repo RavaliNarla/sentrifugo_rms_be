@@ -12,5 +12,10 @@ import java.util.UUID;
 @Repository
 public interface RequisitionApproverRepository extends JpaRepository<RequisitionApproverEntity, UUID> {
     Optional<RequisitionApproverEntity> findByApproverId(UUID approverId);
+
     List<RequisitionApproverEntity> findByApproverRole(ApproverRole approverRole);
+
+    List<RequisitionApproverEntity> findByApproverRoleAndLocationId(ApproverRole approverRole, UUID locationId);
+
+    Optional<RequisitionApproverEntity> findFirstByApproverRoleAndLocationId(ApproverRole approverRole, UUID locationId);
 }

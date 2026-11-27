@@ -10,7 +10,17 @@ import com.sentrifugo.rms.recruiterportal.dto.DashboardDetailDTO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
@@ -26,45 +36,67 @@ public class DashboardService {
     private final JobPositionRepository jobPositionRepository;
     private final PositionTitleRepository positionTitleRepository;
     private final InterviewScheduleRepository interviewScheduleRepository;
+    private final PlantDataAccess plantDataAccess;
 
     public DashboardDetailDTO details(String metricKey) {
         if (metricKey == null || metricKey.isBlank()) {
             throw new CommonException("Metric is required.");
         }
         String key = metricKey.trim().toUpperCase(Locale.ROOT);
+        Set<UUID> visiblePositions = plantDataAccess.visiblePositionIdsOrNull();
         return switch (key) {
             case "TOTAL_REQUISITIONS" -> requisitionDetails(
-                    "TOTAL_REQUISITIONS", "Total Requisitions", jobRequisitionRepository.findAll());
+                    "TOTAL_REQUISITIONS", "Total Requisitions",
+                    plantDataAccess.filterRequisitions(jobRequisitionRepository.findAll()));
             case "PENDING_APPROVAL", "REQUISITIONS_PENDING_APPROVAL" -> requisitionDetails(
                     "REQUISITIONS_PENDING_APPROVAL", "Requisitions Pending Approval",
-                    jobRequisitionRepository.findByStatusIn(List.of(RequisitionStatus.L1_PENDING, RequisitionStatus.L2_PENDING)));
+                    plantDataAccess.filterRequisitions(jobRequisitionRepository.findByStatusIn(
+                            List.of(RequisitionStatus.L1_PENDING, RequisitionStatus.L2_PENDING))));
             case "APPROVED" -> requisitionDetails(
-                    "APPROVED", "Approved Requisitions", jobRequisitionRepository.findByStatus(RequisitionStatus.APPROVED));
+                    "APPROVED", "Approved Requisitions",
+                    plantDataAccess.filterRequisitions(jobRequisitionRepository.findByStatus(RequisitionStatus.APPROVED)));
             case "FULFILLED" -> requisitionDetails(
-                    "FULFILLED", "Fulfilled Requisitions", jobRequisitionRepository.findByStatus(RequisitionStatus.FULFILLED));
+                    "FULFILLED", "Fulfilled Requisitions",
+                    plantDataAccess.filterRequisitions(jobRequisitionRepository.findByStatus(RequisitionStatus.FULFILLED)));
             case "TOTAL_CANDIDATES" -> candidateDetails(
-                    "TOTAL_CANDIDATES", "Total Candidates", candidateRepository.findAll());
+                    "TOTAL_CANDIDATES", "Total Candidates", scopedCandidates(visiblePositions, null));
             case "SHORTLISTED" -> candidateDetails(
                     "SHORTLISTED", "Shortlisted",
-                    candidateRepository.findAll().stream().filter(c -> c.getStatus() == CandidateStatus.SHORTLISTED).toList());
+                    scopedCandidates(visiblePositions, CandidateStatus.SHORTLISTED));
             case "SCHEDULED" -> candidateDetails(
                     "SCHEDULED", "Scheduled for Interview",
-                    candidateRepository.findAll().stream().filter(c -> c.getStatus() == CandidateStatus.SCHEDULED).toList());
+                    scopedCandidates(visiblePositions, CandidateStatus.SCHEDULED));
             case "QUALIFIED" -> candidateDetails(
                     "QUALIFIED", "Qualified",
-                    candidateRepository.findAll().stream().filter(c -> c.getStatus() == CandidateStatus.QUALIFIED).toList());
+                    scopedCandidates(visiblePositions, CandidateStatus.QUALIFIED));
             case "OFFERS_PENDING_APPROVAL" -> offerDetails(
                     "OFFERS_PENDING_APPROVAL", "Offers Pending Approval",
-                    candidateOfferRepository.findByStatusIn(List.of(OfferStatus.L1_PENDING, OfferStatus.L2_PENDING)));
+                    scopedOffers(visiblePositions, List.of(OfferStatus.L1_PENDING, OfferStatus.L2_PENDING)));
             case "OFFERS_SENT" -> offerDetails(
                     "OFFERS_SENT", "Offers Sent",
-                    candidateOfferRepository.findAll().stream()
-                            .filter(o -> o.getStatus() == OfferStatus.SENT
-                                    || o.getStatus() == OfferStatus.ACCEPTED
-                                    || o.getStatus() == OfferStatus.REJECTED)
-                            .toList());
+                    scopedOffers(visiblePositions, List.of(OfferStatus.SENT, OfferStatus.ACCEPTED, OfferStatus.REJECTED)));
             default -> throw new CommonException("Unknown dashboard metric: " + metricKey);
         };
+    }
+
+    private List<CandidateEntity> scopedCandidates(Set<UUID> visiblePositions, CandidateStatus status) {
+        return candidateRepository.findAll().stream()
+                .filter(c -> visiblePositions == null || visiblePositions.contains(c.getPositionId()))
+                .filter(c -> status == null || c.getStatus() == status)
+                .toList();
+    }
+
+    private List<CandidateOfferEntity> scopedOffers(Set<UUID> visiblePositions, List<OfferStatus> statuses) {
+        Set<OfferStatus> wanted = new HashSet<>(statuses);
+        return candidateOfferRepository.findAll().stream()
+                .filter(o -> wanted.contains(o.getStatus()))
+                .filter(o -> {
+                    if (visiblePositions == null) return true;
+                    return candidateRepository.findById(o.getCandidateId())
+                            .map(c -> visiblePositions.contains(c.getPositionId()))
+                            .orElse(false);
+                })
+                .toList();
     }
 
     private DashboardDetailDTO requisitionDetails(String metric, String title, List<JobRequisitionEntity> list) {
