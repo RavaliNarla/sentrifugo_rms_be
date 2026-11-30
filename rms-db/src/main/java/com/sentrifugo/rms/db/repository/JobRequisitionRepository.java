@@ -74,7 +74,7 @@ public interface JobRequisitionRepository extends JpaRepository<JobRequisitionEn
     @Query("SELECT r FROM JobRequisitionEntity r WHERE r.status IN :allowedStatuses AND " +
             "(:status IS NULL OR r.status = :status) AND " +
             "(:search IS NULL OR :search = '' OR LOWER(r.requisitionCode) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(r.title) LIKE LOWER(CONCAT('%', :search, '%'))) AND " +
-            "(:scopeLocationId IS NULL OR r.locationId = :scopeLocationId OR (" +
+            "(:scopeLocationId IS NULL OR COALESCE(r.approvalLocationId, r.locationId) = :scopeLocationId OR (" +
             "(r.status = com.sentrifugo.rms.db.enums.RequisitionStatus.APPROVED OR r.status = com.sentrifugo.rms.db.enums.RequisitionStatus.FULFILLED) AND EXISTS (" +
             "SELECT 1 FROM JobPositionEntity p WHERE p.requisitionId = r.id AND p.locationId = :scopeLocationId)))")
     Page<JobRequisitionEntity> searchForApproval(

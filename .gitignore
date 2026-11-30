@@ -8,3 +8,7 @@ target/
 .mvn/wrapper/maven-wrapper.jar
 uploads/
 HELP.md
+.cursor/
+deploy/
+scripts/
+*.py

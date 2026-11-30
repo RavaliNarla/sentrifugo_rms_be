@@ -43,12 +43,19 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
     // Paginated - drives the Users admin screen.
     Page<UserEntity> findAllByOrderByNameAsc(Pageable pageable);
 
+    // Also match work location_name and approver slot location_name (e.g. "mat" → Mattampally).
     @Query("""
         SELECT u FROM UserEntity u
         WHERE LOWER(u.name) LIKE LOWER(CONCAT('%', :search, '%'))
            OR LOWER(u.role) LIKE LOWER(CONCAT('%', :search, '%'))
            OR LOWER(u.email) LIKE LOWER(CONCAT('%', :search, '%'))
            OR LOWER(COALESCE(u.employeeId, '')) LIKE LOWER(CONCAT('%', :search, '%'))
+           OR LOWER(COALESCE(u.locationName, '')) LIKE LOWER(CONCAT('%', :search, '%'))
+           OR EXISTS (
+                SELECT 1 FROM RequisitionApproverEntity a
+                WHERE a.approverId = u.id
+                  AND LOWER(COALESCE(a.locationName, '')) LIKE LOWER(CONCAT('%', :search, '%'))
+           )
         ORDER BY u.name ASC
         """)
     Page<UserEntity> search(@Param("search") String search, Pageable pageable);

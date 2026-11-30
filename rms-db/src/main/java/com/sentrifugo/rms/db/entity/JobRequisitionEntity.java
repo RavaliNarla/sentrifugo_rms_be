@@ -59,7 +59,7 @@ public class JobRequisitionEntity extends BaseEntity<UUID> {
     @Column(name = "department_name")
     private String departmentName;
 
-    /** Optional: when set, positions under this requisition inherit/lock this location. */
+    /** Optional: when set, positions under this requisition inherit/lock this location (plant creators). */
     @Column(name = "location_id")
     private UUID locationId;
 
@@ -68,6 +68,13 @@ public class JobRequisitionEntity extends BaseEntity<UUID> {
 
     @Column(name = "location_name")
     private String locationName;
+
+    /**
+     * Location used for L1/L2(/L3) approval queues.
+     * Corporate creators always route to Corporate here even when {@link #locationId} is a plant.
+     */
+    @Column(name = "approval_location_id")
+    private UUID approvalLocationId;
 
     @Column(name = "comments", columnDefinition = "TEXT")
     private String comments;

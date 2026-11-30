@@ -1,10 +1,8 @@
 package com.sentrifugo.rms.masterportal.controller;
 
 import com.sentrifugo.rms.common.dto.ApiResponse;
-import com.sentrifugo.rms.db.entity.ApprovedByRoleEntity;
-import com.sentrifugo.rms.db.entity.OfferTemplateEntity;
-import com.sentrifugo.rms.db.entity.StateEntity;
-import com.sentrifugo.rms.db.entity.UserEntity;
+import com.sentrifugo.rms.common.util.LocationScope;
+import com.sentrifugo.rms.common.util.SecurityUtils;
 import com.sentrifugo.rms.db.enums.UserRole;
 import com.sentrifugo.rms.db.repository.ApprovedByRoleRepository;
 import com.sentrifugo.rms.db.repository.OfferTemplateRepository;
@@ -36,6 +34,7 @@ public class MasterDropdownController {
     private final ApprovedByRoleRepository approvedByRoleRepository;
     private final OfferTemplateRepository offerTemplateRepository;
     private final UserRepository userRepository;
+    private final SecurityUtils securityUtils;
 
     @GetMapping("/get/states")
     public ResponseEntity<ApiResponse<List<NamedMasterDTO>>> getStates() {
@@ -63,10 +62,20 @@ public class MasterDropdownController {
 
     @GetMapping("/get/panel-members")
     public ResponseEntity<ApiResponse<List<UserDTO>>> getPanelMembers() {
+        LocationScope scope = LocationScope.of(securityUtils.getCurrentUser());
         List<UserDTO> members = userRepository
                 .findByRoleIn(List.of(UserRole.RECRUITER.getValue(), UserRole.COMMITTEE_MEMBER.getValue()))
                 .stream()
-                .map(u -> UserDTO.builder().id(u.getId()).name(u.getName()).role(u.getRole()).email(u.getEmail()).build())
+                .filter(u -> scope.corporate()
+                        || (scope.locationId() != null && scope.locationId().equals(u.getLocationId())))
+                .map(u -> UserDTO.builder()
+                        .id(u.getId())
+                        .name(u.getName())
+                        .role(u.getRole())
+                        .email(u.getEmail())
+                        .locationId(u.getLocationId())
+                        .locationName(u.getLocationName())
+                        .build())
                 .collect(Collectors.toList());
         return ResponseEntity.ok(ApiResponse.ok(members, "Panel members fetched successfully"));
     }

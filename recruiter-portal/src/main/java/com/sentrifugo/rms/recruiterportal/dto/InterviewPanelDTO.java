@@ -25,6 +25,10 @@ public class InterviewPanelDTO {
 
     private List<String> memberNames;
 
+    /** Work location shared by all members (set by server from members). */
+    private UUID locationId;
+    private String locationName;
+
     /** True when this panel has live or historical interview schedules — edit/delete blocked. */
     private Boolean hasSchedules;
 }

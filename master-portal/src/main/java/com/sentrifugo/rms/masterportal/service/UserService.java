@@ -87,8 +87,9 @@ public class UserService {
             saved = userLocationService.applyHrmsBusinessUnit(saved, dto.getLocationHrmsId(), dto.getLocationName());
         }
 
+        // L1/L2 slot location = user's work plant (not a separate picker).
         applyApproverAccess(saved.getId(), normalizeApproverAccess(dto.getApproverAccess(), APPROVER_NONE),
-                dto.getApproverLocationId(), dto.getReplacementUserId(), true);
+                dto.getReplacementUserId(), true);
         return toDto(saved);
     }
 
@@ -109,7 +110,7 @@ public class UserService {
 
         if (dto.getApproverAccess() != null) {
             applyApproverAccess(saved.getId(), normalizeApproverAccess(dto.getApproverAccess(), APPROVER_NONE),
-                    dto.getApproverLocationId(), dto.getReplacementUserId(), true);
+                    dto.getReplacementUserId(), true);
         }
         return toDto(saved);
     }
@@ -158,9 +159,10 @@ public class UserService {
 
     /**
      * @param required when true, {@code desired} must be NONE/L1/L2; used for add/update when client sent a value.
+     * L1/L2 location is always the user's work location (HRMS BU) — no separate picker.
      */
     private void applyApproverAccess(
-            UUID userId, String desired, UUID approverLocationId, UUID replacementUserId, boolean required) {
+            UUID userId, String desired, UUID replacementUserId, boolean required) {
         if (!required && desired == null) {
             return;
         }
@@ -169,8 +171,13 @@ public class UserService {
         String current = currentOpt.map(row -> row.getApproverRole().name()).orElse(APPROVER_NONE);
         UUID currentLoc = currentOpt.map(RequisitionApproverEntity::getLocationId).orElse(null);
 
+        UUID workLocationId = null;
+        if (!APPROVER_NONE.equals(target)) {
+            workLocationId = resolveWorkLocationId(userId);
+        }
+
         if (current.equals(target)
-                && (APPROVER_NONE.equals(target) || (approverLocationId != null && approverLocationId.equals(currentLoc)))) {
+                && (APPROVER_NONE.equals(target) || (workLocationId != null && workLocationId.equals(currentLoc)))) {
             return;
         }
 
@@ -185,14 +192,11 @@ public class UserService {
             return;
         }
 
-        if (approverLocationId == null) {
-            throw new CommonException("Select a location for the " + target + " Approver slot.");
-        }
-        LocationEntity loc = locationRepository.findById(approverLocationId)
-                .orElseThrow(() -> new CommonException("Approver location was not found."));
+        LocationEntity loc = locationRepository.findById(workLocationId)
+                .orElseThrow(() -> new CommonException("Work location was not found for this user."));
 
         ApproverRole role = ApproverRole.valueOf(target);
-        assertSlotAvailable(role, approverLocationId, userId);
+        assertSlotAvailable(role, workLocationId, userId);
         if (currentOpt.isPresent()) {
             requisitionApproverRepository.delete(currentOpt.get());
         }
@@ -202,6 +206,17 @@ public class UserService {
                 .locationId(loc.getId())
                 .locationName(loc.getName())
                 .build());
+    }
+
+    /** Approver slot location = persisted work plant on {@code hr.users}. */
+    private UUID resolveWorkLocationId(UUID userId) {
+        UserEntity user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        if (user.getLocationId() == null) {
+            throw new CommonException(
+                    "Work location is not set for this user. Sync Locations from HRMS, then re-add or update the user from the employee directory.");
+        }
+        return user.getLocationId();
     }
 
     private void transferApproverSlot(RequisitionApproverEntity current, UUID fromUserId, UUID replacementUserId) {

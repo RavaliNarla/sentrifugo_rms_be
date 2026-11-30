@@ -162,7 +162,9 @@ public class JobPositionService {
             }
             dto.setDepartmentId(requisition.getDepartmentId());
         }
-        if (requisition.getLocationId() != null) {
+        // Plant-scoped reqs lock position location to header. Corporate creators may mix plants.
+        if (requisition.getLocationId() != null
+                && !LocationScope.of(securityUtils.getCurrentUser()).corporate()) {
             if (dto.getLocationId() != null && !requisition.getLocationId().equals(dto.getLocationId())) {
                 throw new CommonException("Location is fixed by this requisition and cannot be changed.");
             }

@@ -13,11 +13,19 @@ import java.util.UUID;
 
 @Repository
 public interface InterviewPanelRepository extends JpaRepository<InterviewPanelEntity, UUID> {
-    // Unpaginated - used by the Interview Schedules filter and the Schedule Interview panel dropdown.
     List<InterviewPanelEntity> findAllByOrderByNameAsc();
+
+    List<InterviewPanelEntity> findByLocationIdOrderByNameAsc(UUID locationId);
+
     boolean existsByNameIgnoreCase(String name);
 
-    // Paginated + searchable - drives the Manage Panels admin screen.
     @Query("SELECT p FROM InterviewPanelEntity p WHERE :search IS NULL OR :search = '' OR LOWER(p.name) LIKE LOWER(CONCAT('%', :search, '%'))")
     Page<InterviewPanelEntity> search(@Param("search") String search, Pageable pageable);
+
+    @Query("SELECT p FROM InterviewPanelEntity p WHERE p.locationId = :locationId AND "
+            + "(:search IS NULL OR :search = '' OR LOWER(p.name) LIKE LOWER(CONCAT('%', :search, '%')))")
+    Page<InterviewPanelEntity> searchForLocation(
+            @Param("search") String search,
+            @Param("locationId") UUID locationId,
+            Pageable pageable);
 }

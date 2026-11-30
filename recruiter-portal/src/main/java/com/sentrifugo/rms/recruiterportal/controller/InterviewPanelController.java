@@ -41,10 +41,11 @@ public class InterviewPanelController {
         return ResponseEntity.ok(ApiResponse.ok("Panel deleted successfully"));
     }
 
-    @Operation(summary = "List all panels - used to populate dropdowns elsewhere")
+    @Operation(summary = "List panels — optional locationId filters for interview scheduling")
     @GetMapping("/all")
-    public ResponseEntity<ApiResponse<List<InterviewPanelDTO>>> getAll() {
-        return ResponseEntity.ok(ApiResponse.ok(interviewPanelService.getAll(), "Panels fetched successfully"));
+    public ResponseEntity<ApiResponse<List<InterviewPanelDTO>>> getAll(
+            @RequestParam(required = false) UUID locationId) {
+        return ResponseEntity.ok(ApiResponse.ok(interviewPanelService.getAll(locationId), "Panels fetched successfully"));
     }
 
     @Operation(summary = "Paginated + searchable list - drives the Manage Panels admin screen")

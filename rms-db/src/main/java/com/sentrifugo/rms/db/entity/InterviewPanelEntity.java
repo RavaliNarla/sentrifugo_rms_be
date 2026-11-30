@@ -26,4 +26,11 @@ public class InterviewPanelEntity extends BaseEntity<UUID> {
 
     @Column(name = "name", nullable = false)
     private String name;
+
+    /** All members share this work location (plant or Corporate). */
+    @Column(name = "location_id")
+    private UUID locationId;
+
+    @Column(name = "location_name")
+    private String locationName;
 }

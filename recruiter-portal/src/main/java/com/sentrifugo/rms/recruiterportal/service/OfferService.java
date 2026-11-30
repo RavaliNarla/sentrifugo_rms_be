@@ -458,7 +458,8 @@ public class OfferService {
                     if (candidate == null) {
                         return null;
                     }
-                    UUID offerLoc = resolvePositionLocationId(candidate.getPositionId());
+                    // Scope by requisition header location (not position plant).
+                    UUID offerLoc = resolveOfferLocationId(offer);
                     boolean plantOffer = !isCorporateLocationId(offerLoc);
                     boolean sameLocation = approverLoc != null && approverLoc.equals(offerLoc);
                     OfferStatus st = offer.getStatus();
@@ -677,10 +678,24 @@ public class OfferService {
         }
     }
 
+    /**
+     * Approval location follows the parent requisition's approval path (Corporate creator → Corporate),
+     * not the position plant or display header.
+     */
     private UUID resolveOfferLocationId(CandidateOfferEntity offer) {
         return candidateRepository.findById(offer.getCandidateId())
-                .map(c -> resolvePositionLocationId(c.getPositionId()))
+                .map(c -> resolveRequisitionApprovalLocationId(c.getRequisitionId())
+                        .orElseGet(() -> resolvePositionLocationId(c.getPositionId())))
                 .orElse(null);
+    }
+
+    private Optional<UUID> resolveRequisitionApprovalLocationId(UUID requisitionId) {
+        if (requisitionId == null) {
+            return Optional.empty();
+        }
+        return jobRequisitionRepository.findById(requisitionId)
+                .map(r -> r.getApprovalLocationId() != null ? r.getApprovalLocationId() : r.getLocationId())
+                .filter(id -> id != null);
     }
 
     private UUID resolvePositionLocationId(UUID positionId) {

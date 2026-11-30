@@ -2,6 +2,8 @@ package com.sentrifugo.rms.recruiterportal.service;
 
 import com.sentrifugo.rms.common.exception.CommonException;
 import com.sentrifugo.rms.common.exception.ResourceNotFoundException;
+import com.sentrifugo.rms.common.util.LocationScope;
+import com.sentrifugo.rms.common.util.SecurityUtils;
 import com.sentrifugo.rms.db.entity.InterviewPanelEntity;
 import com.sentrifugo.rms.db.entity.InterviewPanelMemberEntity;
 import com.sentrifugo.rms.db.entity.UserEntity;
@@ -36,15 +38,23 @@ public class InterviewPanelService {
     private final UserRepository userRepository;
     private final InterviewScheduleRepository interviewScheduleRepository;
     private final InterviewRoundMetaRepository interviewRoundMetaRepository;
+    private final SecurityUtils securityUtils;
 
     @Transactional
     public InterviewPanelDTO create(InterviewPanelDTO dto) {
         if (interviewPanelRepository.existsByNameIgnoreCase(dto.getName())) {
             throw new CommonException("A panel with this name already exists.");
         }
-        assertHomogeneousMemberRoles(dto.getMemberIds());
+        List<UserEntity> members = loadMembers(dto.getMemberIds());
+        assertHomogeneousMemberRoles(members);
+        UUID locationId = assertHomogeneousMemberLocations(members);
+        String locationName = members.get(0).getLocationName();
         rejectIfDuplicateMemberSet(dto.getMemberIds(), null);
-        InterviewPanelEntity panel = interviewPanelRepository.save(InterviewPanelEntity.builder().name(dto.getName()).build());
+        InterviewPanelEntity panel = interviewPanelRepository.save(InterviewPanelEntity.builder()
+                .name(dto.getName())
+                .locationId(locationId)
+                .locationName(locationName)
+                .build());
         saveMembers(panel.getId(), dto.getMemberIds());
         return toDto(panel);
     }
@@ -56,25 +66,33 @@ public class InterviewPanelService {
         if (panelHasSchedules(id)) {
             throw new CommonException("Cannot edit a panel that already has interview schedules.");
         }
-        assertHomogeneousMemberRoles(dto.getMemberIds());
+        List<UserEntity> members = loadMembers(dto.getMemberIds());
+        assertHomogeneousMemberRoles(members);
+        UUID locationId = assertHomogeneousMemberLocations(members);
+        String locationName = members.get(0).getLocationName();
         rejectIfDuplicateMemberSet(dto.getMemberIds(), id);
         panel.setName(dto.getName());
+        panel.setLocationId(locationId);
+        panel.setLocationName(locationName);
         interviewPanelRepository.save(panel);
-        // Entity-level delete so audit listeners fire (bulk deleteByPanelId would skip them).
         interviewPanelMemberRepository.deleteAll(interviewPanelMemberRepository.findByPanelId(id));
         saveMembers(id, dto.getMemberIds());
         return toDto(panel);
     }
 
-    /** Panels are recruiter-only or committee-only — never mixed (corporate scoring separation). */
-    private void assertHomogeneousMemberRoles(List<UUID> memberIds) {
+    private List<UserEntity> loadMembers(List<UUID> memberIds) {
         if (memberIds == null || memberIds.isEmpty()) {
-            return;
+            throw new CommonException("At least one panel member is required.");
         }
         List<UserEntity> users = userRepository.findAllById(memberIds);
         if (users.size() != memberIds.stream().distinct().count()) {
             throw new CommonException("One or more selected panel members were not found.");
         }
+        return users;
+    }
+
+    /** Panels are recruiter-only or committee-only — never mixed. */
+    private void assertHomogeneousMemberRoles(List<UserEntity> users) {
         Set<String> roles = users.stream()
                 .map(UserEntity::getRole)
                 .filter(Objects::nonNull)
@@ -86,8 +104,27 @@ public class InterviewPanelService {
         }
     }
 
-    // SCL: block creating/renaming a panel to have the exact same member set as an existing
-    // panel (order-independent) - the recruiter should reuse the existing panel instead.
+    /** All members must share the same work location; returns that location id. */
+    private UUID assertHomogeneousMemberLocations(List<UserEntity> users) {
+        Set<UUID> locationIds = users.stream()
+                .map(UserEntity::getLocationId)
+                .collect(Collectors.toSet());
+        if (locationIds.contains(null)) {
+            throw new CommonException(
+                    "Every panel member must have a work location. Update the user from the HRMS directory first.");
+        }
+        if (locationIds.size() > 1) {
+            throw new CommonException(
+                    "A panel must contain members from only one location. Selected members span multiple plants.");
+        }
+        UUID locationId = locationIds.iterator().next();
+        LocationScope actor = LocationScope.of(securityUtils.getCurrentUser());
+        if (!actor.corporate() && actor.locationId() != null && !actor.locationId().equals(locationId)) {
+            throw new CommonException("You can only create panels for your own work location.");
+        }
+        return locationId;
+    }
+
     private void rejectIfDuplicateMemberSet(List<UUID> memberIds, UUID excludePanelId) {
         Set<UUID> incoming = new HashSet<>(memberIds);
         List<InterviewPanelEntity> allPanels = interviewPanelRepository.findAll();
@@ -130,14 +167,25 @@ public class InterviewPanelService {
                 || interviewRoundMetaRepository.existsByPanelId(panelId);
     }
 
-    public List<InterviewPanelDTO> getAll() {
-        List<InterviewPanelEntity> panels = interviewPanelRepository.findAllByOrderByNameAsc();
+    /** All panels, optionally filtered by location (scheduling) and plant-scoped for plant users. */
+    public List<InterviewPanelDTO> getAll(UUID locationId) {
+        LocationScope scope = LocationScope.of(securityUtils.getCurrentUser());
+        UUID effectiveLocation = locationId;
+        if (!scope.corporate()) {
+            effectiveLocation = scope.locationId();
+        }
+        List<InterviewPanelEntity> panels = effectiveLocation != null
+                ? interviewPanelRepository.findByLocationIdOrderByNameAsc(effectiveLocation)
+                : interviewPanelRepository.findAllByOrderByNameAsc();
         return panels.stream().map(this::toDto).collect(Collectors.toList());
     }
 
-    /** Drives the Manage Panels admin screen: server-side search + pagination, name ascending. */
     public Page<InterviewPanelDTO> search(String search, int page, int size) {
         PageRequest pageRequest = PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "name"));
+        LocationScope scope = LocationScope.of(securityUtils.getCurrentUser());
+        if (!scope.corporate() && scope.locationId() != null) {
+            return interviewPanelRepository.searchForLocation(search, scope.locationId(), pageRequest).map(this::toDto);
+        }
         return interviewPanelRepository.search(search, pageRequest).map(this::toDto);
     }
 
@@ -157,6 +205,8 @@ public class InterviewPanelService {
         return InterviewPanelDTO.builder()
                 .id(panel.getId())
                 .name(panel.getName())
+                .locationId(panel.getLocationId())
+                .locationName(panel.getLocationName())
                 .memberIds(members.stream().map(InterviewPanelMemberEntity::getUserId).collect(Collectors.toList()))
                 .memberNames(members.stream().map(m -> userNames.get(m.getUserId())).collect(Collectors.toList()))
                 .hasSchedules(panelHasSchedules(panel.getId()))
