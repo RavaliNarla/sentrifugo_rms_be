@@ -19,7 +19,10 @@ public class UserDTO {
     @NotBlank(message = "Name is required")
     private String name;
 
-    @NotBlank(message = "Role is required")
+    /**
+     * Derived section summary for display / JWT compatibility (Admin, Recruiter, …).
+     * Not accepted as source of truth on write — privileges drive it.
+     */
     private String role;
 
     @NotBlank(message = "Email is required")
@@ -38,22 +41,49 @@ public class UserDTO {
     /** Unused for HRMS-linked users. Left for older update payloads. */
     private String password;
 
+    /* ---- Privilege flags ---- */
+
+    private Boolean privManageUsers;
+    private Boolean privManageMasters;
+    private Boolean privManageRequisitions;
+    private Boolean privManageCandidates;
+    private Boolean privManagePanels;
+    private Boolean privInterviewer;
+    private Boolean privCompetencyRequired;
+
+    /** Manage-requisitions scopes; null id = Any / Not Fixed. */
+    private UUID scopeLocationId;
+    private String scopeLocationName;
+    private UUID scopeDepartmentId;
+    private String scopeDepartmentName;
+    private UUID scopePositionTitleId;
+    private String scopePositionTitleName;
+
     /**
-     * Approver slot from {@code hr.requisition_approvers}: {@code NONE}, {@code L1}, or {@code L2}.
+     * Approver level: {@code NONE}, {@code L1}, {@code L2}, or {@code L3}.
      * On write: omit/null on update means leave unchanged; on add, null means NONE.
      */
     private String approverAccess;
 
-    /**
-     * Location (BU) for the L1/L2 slot — required when assigning L1 or L2 (UAT_34).
-     * One L1 and one L2 per location.
-     */
+    /** L1 department (required for non-generic L1). */
+    private UUID approverDepartmentId;
+    private String approverDepartmentName;
+
+    /** Corporate Generic L1 (multiple allowed). */
+    private Boolean approverGenericL1;
+
+    /** L3: {@code CORPORATE_OFFICE} or {@code PLANT}. */
+    private String approverL3Lane;
+
+    /** L3: {@code REQUISITION}, {@code OFFER}, or {@code BOTH}. */
+    private String approverL3Scope;
+
+    /** Slot location (work plant for L1/L2; Corporate for Generic L1 / L3). */
     private UUID approverLocationId;
     private String approverLocationName;
 
     /**
-     * Required when clearing this user's L1/L2 slot (or deleting them while they hold one).
-     * Must be another active user who is not already an approver.
+     * Required when clearing/replacing a unique slot (dept L1 or L2).
      */
     private UUID replacementUserId;
 }

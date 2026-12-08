@@ -18,4 +18,9 @@ public interface RequisitionApproverRepository extends JpaRepository<Requisition
     List<RequisitionApproverEntity> findByApproverRoleAndLocationId(ApproverRole approverRole, UUID locationId);
 
     Optional<RequisitionApproverEntity> findFirstByApproverRoleAndLocationId(ApproverRole approverRole, UUID locationId);
+
+    List<RequisitionApproverEntity> findByApproverRoleAndLocationIdAndDepartmentId(
+            ApproverRole approverRole, UUID locationId, UUID departmentId);
+
+    List<RequisitionApproverEntity> findByApproverRoleAndIsGenericL1True(ApproverRole approverRole);
 }

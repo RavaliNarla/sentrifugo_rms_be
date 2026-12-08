@@ -89,6 +89,7 @@ public class InterviewSchedulingService {
     @Transactional
     public List<InterviewScheduleEntity> scheduleInterviewsMultiDay(MultiDayScheduleRequest request) {
         assertValidDays(request.getDays());
+        applyInterviewLocationToDays(request);
         return saveDays(request.getDays(), request.getRound(), request.getRoundName(), false);
     }
 
@@ -109,9 +110,25 @@ public class InterviewSchedulingService {
         RescheduleContext ctx = validateReschedule(candidates);
         String roundName = request.getRoundName() == null || request.getRoundName().isBlank()
                 ? ctx.roundName() : request.getRoundName();
+        applyInterviewLocationToDays(request);
         List<InterviewScheduleEntity> saved = saveDays(request.getDays(), ctx.round(), roundName, true);
         refreshOldDayNotifications(ctx);
         return saved;
+    }
+
+    /** One interview-location choice for the whole multi-day submit — copy onto each day. */
+    private void applyInterviewLocationToDays(MultiDayScheduleRequest request) {
+        if (request.getDays() == null) {
+            return;
+        }
+        for (ScheduleInterviewRequest day : request.getDays()) {
+            if (request.getInterviewLocationId() != null) {
+                day.setInterviewLocationId(request.getInterviewLocationId());
+            }
+            if (request.getInterviewLocationName() != null && !request.getInterviewLocationName().isBlank()) {
+                day.setInterviewLocationName(request.getInterviewLocationName().trim());
+            }
+        }
     }
 
     /** Each candidate on one day only; one panel used at most once per date. */
@@ -277,6 +294,12 @@ public class InterviewSchedulingService {
             schedule.setDurationMinutes(slot.duration());
             schedule.setRound(targetRound);
             schedule.setRoundName(roundName);
+            if (request.getInterviewLocationId() != null) {
+                schedule.setInterviewLocationId(request.getInterviewLocationId());
+                schedule.setInterviewLocationName(request.getInterviewLocationName());
+            } else if (request.getInterviewLocationName() != null && !request.getInterviewLocationName().isBlank()) {
+                schedule.setInterviewLocationName(request.getInterviewLocationName().trim());
+            }
             schedule.setAcceptToken(token);
             schedule.setInviteSentAt(now);
             schedule.setInviteRespondedAt(null);
@@ -292,7 +315,9 @@ public class InterviewSchedulingService {
             candidate.setFinalScore(null);
             candidateRepository.save(candidate);
 
-            String location = resolveLocationName(candidate);
+            String location = schedule.getInterviewLocationName() != null && !schedule.getInterviewLocationName().isBlank()
+                    ? schedule.getInterviewLocationName()
+                    : resolveLocationName(candidate);
             String positionTitle = resolvePositionTitle(candidate);
             PendingMail mail = buildCandidateInviteEmail(
                     candidate, slot, targetRound, roundName, panel, location, positionTitle, token);

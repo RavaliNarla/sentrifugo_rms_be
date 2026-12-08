@@ -37,9 +37,20 @@ public class LocalJwtAuthentication implements Converter<Jwt, AbstractAuthentica
         UserEntity user = userRepository.findById(userId)
                 .orElseThrow(() -> new BadCredentialsException("User not found for token"));
 
+        // Privilege remake: role is a display summary, not a security authority.
+        // ADMIN → Manage users (Users APIs / HRMS employee search).
+        // MASTER_DATA → Manage master data (kept for future method security).
         List<GrantedAuthority> authorities = new ArrayList<>();
-        if (user.getRole() != null && !user.getRole().isEmpty()) {
-            authorities.add(new SimpleGrantedAuthority(user.getRole().toUpperCase()));
+        if (Boolean.TRUE.equals(user.getPrivManageUsers())) {
+            authorities.add(new SimpleGrantedAuthority("ADMIN"));
+        } else if (user.getRole() != null
+                && user.getRole().toUpperCase().contains("ADMIN")
+                && !Boolean.TRUE.equals(user.getPrivManageMasters())) {
+            // Legacy role-only admin rows (no privilege flags yet)
+            authorities.add(new SimpleGrantedAuthority("ADMIN"));
+        }
+        if (Boolean.TRUE.equals(user.getPrivManageMasters())) {
+            authorities.add(new SimpleGrantedAuthority("MASTER_DATA"));
         }
 
         return new UsernamePasswordAuthenticationToken(user.getId(), jwt, authorities);

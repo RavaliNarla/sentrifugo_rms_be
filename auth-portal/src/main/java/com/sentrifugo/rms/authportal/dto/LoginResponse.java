@@ -5,6 +5,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -35,5 +36,7 @@ public class LoginResponse {
         /** True for Corporate Office — unrestricted location access. */
         private boolean corporateAccess;
         private Map<String, Boolean> privileges;
+        /** Profile-menu breakdown: section → privilege lines. */
+        private Map<String, List<String>> accessDetails;
     }
 }

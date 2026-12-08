@@ -43,6 +43,10 @@ public class ScheduleInterviewRequest {
     /** Optional label shown in Interview Pool as "1 (Technical)". Max 120 chars. */
     private String roundName;
 
+    /** Interview location for this schedule (copied from multi-day submit when Corporate→plant). */
+    private UUID interviewLocationId;
+    private String interviewLocationName;
+
     /** Lunch / other gaps — interviews must not overlap these. */
     @Valid
     private List<BreakWindow> breaks;
@@ -116,6 +120,22 @@ public class ScheduleInterviewRequest {
 
     public void setRoundName(String roundName) {
         this.roundName = roundName;
+    }
+
+    public UUID getInterviewLocationId() {
+        return interviewLocationId;
+    }
+
+    public void setInterviewLocationId(UUID interviewLocationId) {
+        this.interviewLocationId = interviewLocationId;
+    }
+
+    public String getInterviewLocationName() {
+        return interviewLocationName;
+    }
+
+    public void setInterviewLocationName(String interviewLocationName) {
+        this.interviewLocationName = interviewLocationName;
     }
 
     public List<BreakWindow> getBreaks() {

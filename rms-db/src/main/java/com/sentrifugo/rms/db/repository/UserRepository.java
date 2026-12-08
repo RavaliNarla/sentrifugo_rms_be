@@ -26,8 +26,25 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
     @Query(value = "SELECT * FROM hr.users WHERE LOWER(employee_id) = LOWER(:employeeId) LIMIT 1", nativeQuery = true)
     Optional<UserEntity> findIncludingInactiveByEmployeeIdIgnoreCase(@Param("employeeId") String employeeId);
 
-    @Query(value = "SELECT * FROM hr.users WHERE LOWER(role) = 'admin' ORDER BY name ASC", nativeQuery = true)
+    @Query(value = """
+            SELECT * FROM hr.users
+            WHERE (priv_manage_users = true OR priv_manage_masters = true OR LOWER(role) = 'admin')
+            ORDER BY name ASC
+            """, nativeQuery = true)
     List<UserEntity> findAdminsIncludingInactive();
+
+    @Query("""
+            SELECT COUNT(u) FROM UserEntity u
+            WHERE u.privManageUsers = true
+            """)
+    long countManageUsersAdmins();
+
+    @Query("""
+            SELECT u FROM UserEntity u
+            WHERE u.privInterviewer = true
+            ORDER BY u.name ASC
+            """)
+    List<UserEntity> findInterviewers();
 
     Optional<UserEntity> findByEmployeeIdIgnoreCase(String employeeId);
 

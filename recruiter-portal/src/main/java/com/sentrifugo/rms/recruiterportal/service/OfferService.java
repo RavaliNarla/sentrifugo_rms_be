@@ -1,7 +1,11 @@
 package com.sentrifugo.rms.recruiterportal.service;
 
+import com.sentrifugo.rms.common.approver.ApprovalPath;
+import com.sentrifugo.rms.common.approver.ApproverLane;
+import com.sentrifugo.rms.common.approver.ApproverScope;
 import com.sentrifugo.rms.common.exception.CommonException;
 import com.sentrifugo.rms.common.exception.ResourceNotFoundException;
+import com.sentrifugo.rms.common.service.ApproverRoutingService;
 import com.sentrifugo.rms.common.service.FileStorageService;
 import com.sentrifugo.rms.common.service.MailService;
 import com.sentrifugo.rms.common.service.NotificationService;
@@ -71,6 +75,7 @@ public class OfferService {
     private final FileStorageService fileStorageService;
     private final MailService mailService;
     private final SecurityUtils securityUtils;
+    private final ApproverRoutingService approverRoutingService;
     private final NotificationService notificationService;
     private final RmsEmailTemplates emailTemplates;
     private final HrmsOnboardingPushService hrmsOnboardingPushService;
@@ -194,13 +199,17 @@ public class OfferService {
             if (offer.getCreatedBy() == null) {
                 offer.setCreatedBy(currentUserId);
             }
+            OfferContext ctx = resolveOfferContext(offer, currentUserId);
+            approverRoutingService.assertCanSubmitOffer(
+                    ctx.path(), ctx.jobLocationId(), ctx.jobLocationName(),
+                    ctx.departmentId(), ctx.departmentName());
             offer.setStatus(OfferStatus.L1_PENDING);
             recordHistory(offer.getId(), currentUserId, actorName, OfferStatus.L1_PENDING.name(), null);
         }
         candidateOfferRepository.saveAll(offers);
         for (CandidateOfferEntity offer : offers) {
-            UUID offerLoc = resolveOfferLocationId(offer);
-            notifyApproversForLocation(ApproverRole.L1, offerLoc, resolveOfferHiringDetails(offer), "L1");
+            OfferContext ctx = resolveOfferContext(offer, currentUserId);
+            notifyOfferL1(ctx, resolveOfferHiringDetails(offer));
         }
 
         for (CandidateOfferEntity offer : offers) {
@@ -224,25 +233,26 @@ public class OfferService {
 
     @Transactional
     public void approveOrReject(OfferApprovalActionRequest request) {
+        if (request.getComments() == null || request.getComments().isBlank()) {
+            throw new CommonException("Comments are required.");
+        }
         UUID currentUserId = securityUtils.getCurrentUserId();
         RequisitionApproverEntity approver = requisitionApproverRepository.findByApproverId(currentUserId)
-                .orElseThrow(() -> new CommonException("You are not configured as an L1/L2 approver."));
+                .orElseThrow(() -> new CommonException("You are not configured as an approver."));
         String actorName = resolveUserName(currentUserId);
-        boolean corporateL1 = approver.getApproverRole() == ApproverRole.L1 && isCorporateApproverLocation(approver);
 
         List<CandidateOfferEntity> offers = candidateOfferRepository.findByCandidateIdIn(request.getCandidateIds());
 
         for (CandidateOfferEntity offer : offers) {
-            UUID offerLoc = resolveOfferLocationId(offer);
-            boolean corporateOffer = isCorporateLocationId(offerLoc);
+            OfferContext ctx = resolveOfferContext(offer, offer.getCreatedBy());
             OfferStatus before = offer.getStatus();
 
             if (before == OfferStatus.L3_PENDING) {
-                if (!corporateL1) {
-                    throw new CommonException("Only Corporate L1 can decide L3 for plant offers.");
-                }
-                if (corporateOffer) {
-                    throw new CommonException("Corporate offers do not use L3.");
+                boolean ok = ctx.path() == ApprovalPath.CORP_FOR_CORP
+                        ? approverRoutingService.canActAsCorpOfficeL3ForOffer(approver)
+                        : approverRoutingService.canActAsPlantL3ForOffer(approver);
+                if (!ok) {
+                    throw new CommonException("You are not an L3 Approver for this offer lane.");
                 }
                 if (request.isApprove()) {
                     sendApprovedOffer(offer);
@@ -253,22 +263,26 @@ public class OfferService {
                 if (before != OfferStatus.L1_PENDING) {
                     throw new CommonException("This offer is not awaiting L1 approval.");
                 }
-                assertApproverLocationMatches(approver, offerLoc);
+                if (!approverRoutingService.canActAsL1(approver, ctx.path(),
+                        ctx.jobLocationId(), ctx.departmentId(), ctx.departmentName())) {
+                    throw new CommonException("You are not the L1 Approver for this offer.");
+                }
                 offer.setStatus(request.isApprove() ? OfferStatus.L2_PENDING : OfferStatus.L1_REJECTED);
             } else if (approver.getApproverRole() == ApproverRole.L2) {
                 if (before != OfferStatus.L2_PENDING) {
                     throw new CommonException("This offer is not awaiting L2 approval.");
                 }
-                assertApproverLocationMatches(approver, offerLoc);
+                if (!approverRoutingService.canActAsL2(approver, ctx.path(), ctx.jobLocationId())) {
+                    throw new CommonException("You are not the L2 Approver for this offer.");
+                }
                 if (request.isApprove()) {
-                    if (corporateOffer) {
-                        sendApprovedOffer(offer);
-                    } else {
-                        offer.setStatus(OfferStatus.L3_PENDING);
-                    }
+                    // All offer paths go to L3 (corp-office lane for corp→corp; plant lane otherwise)
+                    offer.setStatus(OfferStatus.L3_PENDING);
                 } else {
                     offer.setStatus(OfferStatus.L2_REJECTED);
                 }
+            } else if (approver.getApproverRole() == ApproverRole.L3) {
+                throw new CommonException("This offer is not awaiting L3 approval.");
             } else {
                 throw new CommonException("Unsupported approver role.");
             }
@@ -280,23 +294,26 @@ public class OfferService {
         for (CandidateOfferEntity o : offers) {
             List<UUID> owners = resolveOwnerRecipients(o);
             RmsEmailTemplates.HiringDetails details = resolveOfferHiringDetails(o);
-            UUID offerLoc = resolveOfferLocationId(o);
+            OfferContext ctx = resolveOfferContext(o, o.getCreatedBy());
             String candidateLabel = details.candidateName() != null ? details.candidateName() : "candidate";
             String reqLabel = details.requisitionCode() != null ? details.requisitionCode() : "requisition";
             String offerLabel = candidateLabel + " (" + reqLabel + ")";
             OfferStatus st = o.getStatus();
             if (st == OfferStatus.L2_PENDING) {
-                notifyUsersAboutDecision(ApproverRole.L2, offerLoc, owners, "L1", true, "Awaiting your L2 approval.", details);
+                notifyOfferNext(approverRoutingService.findL2Approvers(ctx.path(), ctx.jobLocationId()),
+                        owners, "L1", true, "Awaiting your L2 approval.", details);
                 notificationService.notifyAdminsAndRecruitersInApp(
                         NotificationService.TYPE_OFFER_APPROVED,
                         "Offer approved at L1 — awaiting L2: " + offerLabel + ".",
                         currentUserId);
             } else if (st == OfferStatus.L3_PENDING) {
-                notifyUsersAboutDecision(ApproverRole.L1, resolveCorporateLocationId(), owners, "L2", true,
-                        "Awaiting Corporate L1 (L3) approval.", details);
+                List<RequisitionApproverEntity> l3 = ctx.path() == ApprovalPath.CORP_FOR_CORP
+                        ? approverRoutingService.findCorporateOfficeL3ForOffer()
+                        : approverRoutingService.findPlantLaneL3ForOffer();
+                notifyOfferNext(l3, owners, "L2", true, "Awaiting your L3 approval.", details);
                 notificationService.notifyAdminsAndRecruitersInApp(
                         NotificationService.TYPE_OFFER_APPROVED,
-                        "Offer approved at L2 — awaiting L3 (Corporate L1): " + offerLabel + ".",
+                        "Offer approved at L2 — awaiting L3: " + offerLabel + ".",
                         currentUserId);
             } else if (st == OfferStatus.L1_REJECTED) {
                 notifyUsersAboutDecision(null, null, owners, "L1", false, "The offer was rejected at L1.", details);
@@ -311,19 +328,96 @@ public class OfferService {
                         "Offer rejected at L2: " + offerLabel + ".",
                         currentUserId);
             } else if (st == OfferStatus.L3_REJECTED) {
-                notifyUsersAboutDecision(null, null, owners, "L3", false, "The offer was rejected at L3 (Corporate L1).", details);
+                notifyUsersAboutDecision(null, null, owners, "L3", false, "The offer was rejected at L3.", details);
                 notificationService.notifyAdminsAndRecruitersInApp(
                         NotificationService.TYPE_OFFER_REJECTED,
                         "Offer rejected at L3: " + offerLabel + ".",
                         currentUserId);
             } else if (st == OfferStatus.SENT) {
-                String level = corporateL1 ? "L3" : "L2";
-                notifyUsersAboutDecision(null, null, owners, level, true, "The offer was approved and emailed to the candidate.", details);
+                notifyUsersAboutDecision(null, null, owners, "L3", true,
+                        "The offer was approved and emailed to the candidate.", details);
                 notificationService.notifyAdminsAndRecruitersInApp(
                         NotificationService.TYPE_OFFER_APPROVED,
                         "Offer approved and sent: " + offerLabel + ".",
                         currentUserId);
             }
+        }
+    }
+
+    private record OfferContext(
+            ApprovalPath path, UUID jobLocationId, String jobLocationName,
+            UUID departmentId, String departmentName) {
+    }
+
+    private OfferContext resolveOfferContext(CandidateOfferEntity offer, UUID actorHint) {
+        CandidateEntity candidate = candidateRepository.findById(offer.getCandidateId()).orElse(null);
+        JobPositionEntity position = candidate != null
+                ? jobPositionRepository.findById(candidate.getPositionId()).orElse(null) : null;
+        JobRequisitionEntity req = candidate != null
+                ? jobRequisitionRepository.findById(candidate.getRequisitionId()).orElse(null) : null;
+        UUID jobLocId = position != null ? position.getLocationId()
+                : (req != null ? req.getLocationId() : null);
+        String jobLocName = position != null ? position.getLocationName()
+                : (req != null ? req.getLocationName() : null);
+        UUID deptId = position != null ? position.getDepartmentId()
+                : (req != null ? req.getDepartmentId() : null);
+        String deptName = position != null ? position.getDepartmentName()
+                : (req != null ? req.getDepartmentName() : null);
+        UUID actor = offer.getCreatedBy() != null ? offer.getCreatedBy()
+                : (req != null && req.getCreatedBy() != null ? req.getCreatedBy() : actorHint);
+        boolean creatorCorporate = approverRoutingService.isCorporateUser(actor);
+        // Prefer requisition creator for path when offer creator unset
+        if (req != null && req.getCreatedBy() != null) {
+            creatorCorporate = approverRoutingService.isCorporateUser(req.getCreatedBy());
+        }
+        ApprovalPath path = approverRoutingService.resolvePath(creatorCorporate, jobLocId, jobLocName);
+        return new OfferContext(path, jobLocId, jobLocName, deptId, deptName);
+    }
+
+    private void notifyOfferL1(OfferContext ctx, RmsEmailTemplates.HiringDetails details) {
+        try {
+            for (RequisitionApproverEntity a : approverRoutingService.findL1Approvers(
+                    ctx.path(), ctx.jobLocationId(), ctx.departmentId(), ctx.departmentName())) {
+                userRepository.findById(a.getApproverId()).ifPresent(u -> {
+                    if (u.getEmail() != null) {
+                        emailTemplates.sendAsync(u.getEmail(),
+                                emailTemplates.approverSubmission(u.getName(), "Offer", "L1", details));
+                    }
+                });
+            }
+        } catch (Exception e) {
+            log.warn("Failed to notify L1 offer approvers: {}", e.getMessage());
+        }
+    }
+
+    private void notifyOfferNext(List<RequisitionApproverEntity> next, Collection<UUID> owners,
+                                 String decidedByLevel, boolean approved, String nextHint,
+                                 RmsEmailTemplates.HiringDetails details) {
+        try {
+            Set<String> sent = new HashSet<>();
+            if (next != null) {
+                for (RequisitionApproverEntity a : next) {
+                    userRepository.findById(a.getApproverId()).ifPresent(u -> {
+                        if (u.getEmail() != null && sent.add(u.getEmail().trim().toLowerCase())) {
+                            emailTemplates.sendAsync(u.getEmail(), emailTemplates.approvalDecisionNotice(
+                                    u.getName(), "Offer", decidedByLevel, approved, nextHint, details));
+                        }
+                    });
+                }
+            }
+            if (owners != null) {
+                for (UUID ownerId : owners) {
+                    if (ownerId == null) continue;
+                    userRepository.findById(ownerId).ifPresent(u -> {
+                        if (u.getEmail() != null && sent.add(u.getEmail().trim().toLowerCase())) {
+                            emailTemplates.sendAsync(u.getEmail(), emailTemplates.approvalDecisionNotice(
+                                    u.getName(), "Offer", decidedByLevel, approved, nextHint, details));
+                        }
+                    });
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Failed to send offer decision emails: {}", e.getMessage());
         }
     }
 
@@ -440,44 +534,56 @@ public class OfferService {
         if (positionId != null) {
             plantDataAccess.assertPositionAccessible(positionId);
         }
-        boolean corporateL1 = approver.getApproverRole() == ApproverRole.L1 && isCorporateApproverLocation(approver);
-        List<OfferStatus> allowedStatuses = corporateL1
-                ? L1_VISIBLE_STATUSES
-                : (approver.getApproverRole() == ApproverRole.L1 ? L1_VISIBLE_STATUSES
-                : (approver.getApproverRole() == ApproverRole.L2 ? L2_VISIBLE_STATUSES : List.of()));
-        if (allowedStatuses.isEmpty()) {
+        List<OfferStatus> allowedStatuses;
+        if (approver.getApproverRole() == ApproverRole.L3) {
+            allowedStatuses = L3_VISIBLE_STATUSES;
+        } else if (approver.getApproverRole() == ApproverRole.L1) {
+            allowedStatuses = L1_VISIBLE_STATUSES;
+        } else if (approver.getApproverRole() == ApproverRole.L2) {
+            allowedStatuses = L2_VISIBLE_STATUSES;
+        } else {
             return Page.empty();
         }
-        UUID approverLoc = approver.getLocationId();
         PageRequest pageRequest = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdDate"));
+        // Wider fetch then entitlement filter (same rule for pending + history).
         Page<CandidateOfferEntity> raw = candidateOfferRepository.searchForApproval(
-                allowedStatuses, status, positionId, search, pageRequest);
+                allowedStatuses, status, positionId, search,
+                PageRequest.of(0, Math.max(size * 20, 200), Sort.by(Sort.Direction.DESC, "createdDate")));
         List<CandidateOfferDTO> scoped = raw.getContent().stream()
                 .map(offer -> {
                     CandidateEntity candidate = candidateRepository.findById(offer.getCandidateId()).orElse(null);
                     if (candidate == null) {
                         return null;
                     }
-                    // Scope by requisition header location (not position plant).
-                    UUID offerLoc = resolveOfferLocationId(offer);
-                    boolean plantOffer = !isCorporateLocationId(offerLoc);
-                    boolean sameLocation = approverLoc != null && approverLoc.equals(offerLoc);
+                    OfferContext ctx = resolveOfferContext(offer, offer.getCreatedBy());
                     OfferStatus st = offer.getStatus();
-                    boolean plantL3Item = plantOffer && (st == OfferStatus.L3_PENDING
-                            || st == OfferStatus.L3_REJECTED
-                            || st == OfferStatus.SENT);
-                    if (corporateL1) {
-                        if (!sameLocation && !plantL3Item) {
+                    if (approver.getApproverRole() == ApproverRole.L3) {
+                        boolean laneOk = ctx.path() == ApprovalPath.CORP_FOR_CORP
+                                ? ApproverLane.CORPORATE_OFFICE.equalsIgnoreCase(approver.getL3Lane())
+                                : ApproverLane.PLANT.equalsIgnoreCase(approver.getL3Lane());
+                        if (!laneOk || !ApproverScope.coversOffer(approver.getL3Scope())) {
                             return null;
                         }
-                    } else if (!sameLocation) {
-                        return null;
+                        if (st != OfferStatus.L3_PENDING && st != OfferStatus.L3_REJECTED && st != OfferStatus.SENT) {
+                            return null;
+                        }
+                    } else if (approver.getApproverRole() == ApproverRole.L1) {
+                        if (!approverRoutingService.canActAsL1(approver, ctx.path(),
+                                ctx.jobLocationId(), ctx.departmentId(), ctx.departmentName())) {
+                            return null;
+                        }
+                    } else if (approver.getApproverRole() == ApproverRole.L2) {
+                        if (!approverRoutingService.canActAsL2(approver, ctx.path(), ctx.jobLocationId())) {
+                            return null;
+                        }
                     }
                     return toDto(offer, candidate);
                 })
                 .filter(java.util.Objects::nonNull)
                 .collect(Collectors.toList());
-        return new org.springframework.data.domain.PageImpl<>(scoped, pageRequest, scoped.size());
+        int from = Math.min(page * size, scoped.size());
+        int to = Math.min(from + size, scoped.size());
+        return new org.springframework.data.domain.PageImpl<>(scoped.subList(from, to), pageRequest, scoped.size());
     }
 
     public CandidateOfferDTO getByCandidateId(UUID candidateId) {

@@ -59,6 +59,15 @@ public class InterviewPoolController {
         return ResponseEntity.ok(ApiResponse.ok(interviewPoolService.getMyInterviewPositionIds(requisitionId), "Your positions fetched successfully"));
     }
 
+    @Operation(summary = "Positions under a requisition with interviews on the current interviewer's panel(s) — Interviewer Schedule dropdown")
+    @GetMapping("/my-positions")
+    public ResponseEntity<ApiResponse<List<com.sentrifugo.rms.recruiterportal.dto.JobPositionDTO>>> myPositions(
+            @RequestParam UUID requisitionId) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                interviewPoolService.getMyInterviewPositions(requisitionId),
+                "Your positions fetched successfully"));
+    }
+
     @Operation(summary = "List candidates scheduled with the current interviewer's panel(s) for a position, optionally filtered to one interview date")
     @GetMapping("/my-interviews")
     public ResponseEntity<ApiResponse<List<InterviewScheduleDTO>>> myInterviews(

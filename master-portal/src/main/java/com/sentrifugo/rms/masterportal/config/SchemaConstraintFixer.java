@@ -80,8 +80,83 @@ public class SchemaConstraintFixer implements CommandLineRunner {
         ensureMasterCodes();
         ensureHrmsMasterColumns();
         ensureUserLocationColumns();
+        ensureUserPrivilegeColumns();
         ensureApproverLocationColumns();
+        ensureApproverRemakeColumns();
+        ensureApproverRoleCheck();
+        ensureInterviewLocationColumns();
         ensureRequisitionStatusCheck();
+    }
+
+    /** Privilege remake: L3 is a first-class approver_role (legacy check was L1/L2 only). */
+    private void ensureApproverRoleCheck() {
+        try {
+            jdbcTemplate.execute(
+                    "ALTER TABLE hr.requisition_approvers DROP CONSTRAINT IF EXISTS requisition_approvers_approver_role_check");
+            jdbcTemplate.execute("""
+                    ALTER TABLE hr.requisition_approvers
+                      ADD CONSTRAINT requisition_approvers_approver_role_check
+                      CHECK (approver_role::text = ANY (ARRAY['L1','L2','L3']::text[]))
+                    """);
+            log.info("Ensured requisition_approvers_approver_role_check includes L3");
+        } catch (Exception e) {
+            log.warn("Could not refresh requisition_approvers_approver_role_check: {}", e.getMessage());
+        }
+    }
+
+    /** Privilege remake: flags + manage-requisitions scopes on hr.users. */
+    private void ensureUserPrivilegeColumns() {
+        try {
+            jdbcTemplate.execute("""
+                    ALTER TABLE hr.users
+                      ADD COLUMN IF NOT EXISTS priv_manage_users boolean NOT NULL DEFAULT false,
+                      ADD COLUMN IF NOT EXISTS priv_manage_masters boolean NOT NULL DEFAULT false,
+                      ADD COLUMN IF NOT EXISTS priv_manage_requisitions boolean NOT NULL DEFAULT false,
+                      ADD COLUMN IF NOT EXISTS priv_manage_candidates boolean NOT NULL DEFAULT false,
+                      ADD COLUMN IF NOT EXISTS priv_manage_panels boolean NOT NULL DEFAULT false,
+                      ADD COLUMN IF NOT EXISTS priv_interviewer boolean NOT NULL DEFAULT false,
+                      ADD COLUMN IF NOT EXISTS priv_competency_required boolean NOT NULL DEFAULT false,
+                      ADD COLUMN IF NOT EXISTS scope_location_id uuid,
+                      ADD COLUMN IF NOT EXISTS scope_location_name varchar(255),
+                      ADD COLUMN IF NOT EXISTS scope_department_id uuid,
+                      ADD COLUMN IF NOT EXISTS scope_department_name varchar(255),
+                      ADD COLUMN IF NOT EXISTS scope_position_title_id uuid,
+                      ADD COLUMN IF NOT EXISTS scope_position_title_name varchar(255)
+                    """);
+            log.info("Ensured hr.users privilege / scope columns");
+        } catch (Exception e) {
+            log.warn("Could not ensure hr.users privilege columns: {}", e.getMessage());
+        }
+    }
+
+    /** Privilege remake: dept L1, Generic L1, L3 lane/scope. */
+    private void ensureApproverRemakeColumns() {
+        try {
+            jdbcTemplate.execute("""
+                    ALTER TABLE hr.requisition_approvers
+                      ADD COLUMN IF NOT EXISTS department_id uuid,
+                      ADD COLUMN IF NOT EXISTS department_name varchar(255),
+                      ADD COLUMN IF NOT EXISTS is_generic_l1 boolean NOT NULL DEFAULT false,
+                      ADD COLUMN IF NOT EXISTS l3_lane varchar(32),
+                      ADD COLUMN IF NOT EXISTS l3_scope varchar(32)
+                    """);
+            log.info("Ensured hr.requisition_approvers remake columns");
+        } catch (Exception e) {
+            log.warn("Could not ensure approver remake columns: {}", e.getMessage());
+        }
+    }
+
+    private void ensureInterviewLocationColumns() {
+        try {
+            jdbcTemplate.execute("""
+                    ALTER TABLE recruitment.interview_schedule
+                      ADD COLUMN IF NOT EXISTS interview_location_id uuid,
+                      ADD COLUMN IF NOT EXISTS interview_location_name varchar(255)
+                    """);
+            log.info("Ensured interview_schedule interview_location columns");
+        } catch (Exception e) {
+            log.warn("Could not ensure interview_location columns: {}", e.getMessage());
+        }
     }
 
     /** Plant scope (UAT_24/25): work location mirrored from HRMS BU onto hr.users. */

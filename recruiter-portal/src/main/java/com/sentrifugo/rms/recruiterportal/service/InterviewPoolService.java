@@ -11,6 +11,7 @@ import com.sentrifugo.rms.db.enums.CandidateStatus;
 import com.sentrifugo.rms.db.repository.*;
 import com.sentrifugo.rms.recruiterportal.dto.InterviewRoundFeedbackDTO;
 import com.sentrifugo.rms.recruiterportal.dto.InterviewScheduleDTO;
+import com.sentrifugo.rms.recruiterportal.dto.JobPositionDTO;
 import com.sentrifugo.rms.recruiterportal.dto.JobRequisitionDTO;
 import com.sentrifugo.rms.recruiterportal.dto.PanelMemberScoreViewDTO;
 import com.sentrifugo.rms.recruiterportal.dto.ScoreSubmitRequest;
@@ -142,6 +143,31 @@ public class InterviewPoolService {
                 .toList();
     }
 
+    /**
+     * Interviewer Schedule positions for a requisition — sourced from panel interviews only.
+     * Avoids intersecting with plant-scoped / ACTIVE-only recruiter position APIs (UAT_52 empty dropdown).
+     */
+    public List<JobPositionDTO> getMyInterviewPositions(UUID requisitionId) {
+        Map<UUID, String> titles = positionTitleRepository.findAll().stream()
+                .collect(Collectors.toMap(PositionTitleEntity::getId, PositionTitleEntity::getName, (a, b) -> a));
+        Map<UUID, String> locations = locationRepository.findAll().stream()
+                .collect(Collectors.toMap(LocationEntity::getId, LocationEntity::getName, (a, b) -> a));
+        return myInterviewPositions().stream()
+                .filter(p -> requisitionId.equals(p.getRequisitionId()))
+                .sorted(Comparator.comparing(p -> titles.getOrDefault(p.getPositionTitleId(), ""),
+                        Comparator.nullsLast(String::compareToIgnoreCase)))
+                .map(p -> JobPositionDTO.builder()
+                        .id(p.getId())
+                        .requisitionId(p.getRequisitionId())
+                        .locationId(p.getLocationId())
+                        .locationName(locations.get(p.getLocationId()))
+                        .positionTitleId(p.getPositionTitleId())
+                        .positionTitleName(titles.get(p.getPositionTitleId()))
+                        .status(p.getStatus() != null ? p.getStatus().name() : null)
+                        .build())
+                .toList();
+    }
+
     public List<InterviewScheduleDTO> getMyInterviews(UUID positionId, LocalDate interviewDate) {
         UUID currentUserId = securityUtils.getCurrentUserId();
         List<UUID> myPanelIds = currentUserPanelIds();
@@ -212,14 +238,25 @@ public class InterviewPoolService {
             throw new CommonException("Rating is required when saving a score.");
         }
 
-        // Competency assessment is mandatory for interviewers whenever they submit a score.
-        for (String key : COMPETENCY_KEYS) {
-            Integer v = competency.get(key);
-            if (v == null) {
-                throw new CommonException("Competency assessment is required. Rate all five competencies (1–5).");
+        // Competency mandatory only when the interviewer has "Must fill competency assessment".
+        UserEntity scorer = userRepository.findById(panelMemberId).orElse(null);
+        boolean competencyRequired = scorer != null && Boolean.TRUE.equals(scorer.getPrivCompetencyRequired());
+        if (competencyRequired) {
+            for (String key : COMPETENCY_KEYS) {
+                Integer v = competency.get(key);
+                if (v == null) {
+                    throw new CommonException("Competency assessment is required. Rate all five competencies (1–5).");
+                }
+                if (v < 1 || v > 5) {
+                    throw new CommonException("Competency ratings must be between 1 and 5.");
+                }
             }
-            if (v < 1 || v > 5) {
-                throw new CommonException("Competency ratings must be between 1 and 5.");
+        } else {
+            for (String key : COMPETENCY_KEYS) {
+                Integer v = competency.get(key);
+                if (v != null && (v < 1 || v > 5)) {
+                    throw new CommonException("Competency ratings must be between 1 and 5.");
+                }
             }
         }
 

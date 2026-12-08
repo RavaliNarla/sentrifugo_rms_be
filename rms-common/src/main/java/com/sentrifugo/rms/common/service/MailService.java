@@ -23,10 +23,8 @@ import java.util.Base64;
 import java.util.List;
 
 /**
- * Candidate messages go out through the configured SMTP server.
- * Every other message is stored in Mailpit and is not delivered to the address in To.
- * Temporary while RMS is exercised against real employee inboxes. Restore real
- * delivery by sending the non-candidate path through {@code mailSender} again.
+ * Staff/user mail → Mailpit only (not delivered).
+ * Candidate mail → Mailpit (with real To) and also real SMTP to the candidate inbox.
  */
 @Slf4j
 @Service
@@ -97,10 +95,15 @@ public class MailService {
 
     private void deliver(String to, String subject, String html, List<Attachment> attachments, boolean candidate) {
         try {
+            sendViaMailpit(to, subject, html, attachments);
             if (candidate) {
-                sendViaSmtp(to, subject, html, attachments);
-            } else {
-                sendViaMailpit(to, subject, html, attachments);
+                log.info("Stored candidate email in Mailpit for destination {}", to);
+                try {
+                    sendViaSmtp(to, subject, html, attachments);
+                    log.info("Also delivered candidate email via SMTP to {}", to);
+                } catch (Exception smtpEx) {
+                    log.error("Mailpit ok but SMTP delivery failed for candidate {}: {}", to, smtpEx.getMessage(), smtpEx);
+                }
             }
         } catch (Exception e) {
             log.error("Failed to send email to {}: {}", to, e.getMessage(), e);

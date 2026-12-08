@@ -7,9 +7,11 @@ import com.sentrifugo.rms.authportal.dto.ResetPasswordRequest;
 import com.sentrifugo.rms.common.exception.CommonException;
 import com.sentrifugo.rms.common.service.JwtTokenService;
 import com.sentrifugo.rms.common.service.MailService;
+import com.sentrifugo.rms.common.service.PrivilegeLabels;
 import com.sentrifugo.rms.common.util.LocationScope;
 import com.sentrifugo.rms.common.util.SecurityUtils;
 import com.sentrifugo.rms.db.entity.UserEntity;
+import com.sentrifugo.rms.db.repository.RequisitionApproverRepository;
 import com.sentrifugo.rms.db.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,6 +31,7 @@ public class AuthService {
     private static final int OTP_TTL_MINUTES = 10;
 
     private final UserRepository userRepository;
+    private final RequisitionApproverRepository requisitionApproverRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenService jwtTokenService;
     private final SecurityUtils securityUtils;
@@ -63,6 +66,8 @@ public class AuthService {
                         .locationName(user.getLocationName())
                         .corporateAccess(scope.corporate())
                         .privileges(securityUtils.getPrivileges(user.getId()))
+                        .accessDetails(PrivilegeLabels.accessDetails(
+                                user, requisitionApproverRepository.findByApproverId(user.getId()).orElse(null)))
                         .build())
                 .build();
     }

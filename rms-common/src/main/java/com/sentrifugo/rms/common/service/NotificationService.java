@@ -104,9 +104,24 @@ public class NotificationService {
 
     @Transactional
     public void notifyAdminsAndRecruiters(String type, String message, UUID sourceUserId, boolean sendEmail) {
-        List<UserEntity> recipients = userRepository.findByRoleIn(List.of(
+        List<UserEntity> byRole = userRepository.findByRoleIn(List.of(
                 UserRole.ADMIN.getValue(),
                 UserRole.RECRUITER.getValue()));
+        // Privilege remake: also include users flagged for admin / recruiting screens
+        java.util.LinkedHashMap<java.util.UUID, UserEntity> byId = new java.util.LinkedHashMap<>();
+        for (UserEntity u : byRole) {
+            byId.put(u.getId(), u);
+        }
+        for (UserEntity u : userRepository.findAll()) {
+            if (Boolean.TRUE.equals(u.getPrivManageUsers())
+                    || Boolean.TRUE.equals(u.getPrivManageMasters())
+                    || Boolean.TRUE.equals(u.getPrivManageRequisitions())
+                    || Boolean.TRUE.equals(u.getPrivManageCandidates())
+                    || Boolean.TRUE.equals(u.getPrivManagePanels())) {
+                byId.putIfAbsent(u.getId(), u);
+            }
+        }
+        List<UserEntity> recipients = new ArrayList<>(byId.values());
         if (recipients.isEmpty()) {
             return;
         }

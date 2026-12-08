@@ -38,8 +38,23 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class CandidateService {
 
-    /** Edit / delete / document removal are allowed only before any workflow progress. */
-    private static final Set<CandidateStatus> EDITABLE_STATUSES = EnumSet.of(CandidateStatus.RESUME_PENDING, CandidateStatus.ADDED);
+    /**
+     * UAT_51: contact/profile edit until an interview invite is sent.
+     * Delete stays pre-shortlist only ({@link #DELETABLE_STATUSES}).
+     */
+    private static final Set<CandidateStatus> EDITABLE_STATUSES = EnumSet.of(
+            CandidateStatus.RESUME_PENDING,
+            CandidateStatus.ADDED,
+            CandidateStatus.SHORTLISTED,
+            CandidateStatus.REJECTED,
+            CandidateStatus.ON_HOLD
+    );
+
+    /** Delete / document removal before shortlist workflow progress. */
+    private static final Set<CandidateStatus> DELETABLE_STATUSES = EnumSet.of(
+            CandidateStatus.RESUME_PENDING,
+            CandidateStatus.ADDED
+    );
 
     /** Shortlist stage: first decision from ADDED, then only among these three outcomes. */
     private static final Set<CandidateStatus> SHORTLIST_DECISION_ALLOWED = EnumSet.of(
@@ -131,14 +146,14 @@ public class CandidateService {
         return toDto(candidateRepository.save(entity));
     }
 
-    /** SCL_42: edit is only allowed for newly-added candidates (before any workflow progress). */
+    /** UAT_51: edit allowed until INVITE_SENT (and later statuses). */
     @Transactional
     public CandidateDTO update(UUID id, CandidateDTO dto, MultipartFile resume, MultipartFile idProof, MultipartFile photo) {
         CandidateEntity entity = candidateRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Candidate not found"));
         plantDataAccess.assertPositionAccessible(entity.getPositionId());
         if (!EDITABLE_STATUSES.contains(entity.getStatus())) {
-            throw new CommonException("Only newly-added candidates can be edited.");
+            throw new CommonException("Candidates can only be edited before an interview invite is sent.");
         }
         normalizeNameParts(dto);
         validateContactFields(dto, true);
@@ -184,13 +199,13 @@ public class CandidateService {
         return toDto(candidateRepository.save(entity));
     }
 
-    /** SCL_42: delete is only allowed for newly-added candidates. */
+    /** Delete is only allowed for newly-added candidates (before shortlist). */
     @Transactional
     public void delete(UUID id) {
         CandidateEntity entity = candidateRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Candidate not found"));
         plantDataAccess.assertPositionAccessible(entity.getPositionId());
-        if (!EDITABLE_STATUSES.contains(entity.getStatus())) {
+        if (!DELETABLE_STATUSES.contains(entity.getStatus())) {
             throw new CommonException("Only newly-added candidates can be deleted.");
         }
         candidateRepository.delete(entity);
@@ -198,14 +213,14 @@ public class CandidateService {
 
     /**
      * Clears a single uploaded document (photo / resume / id-proof) while the candidate
-     * is still editable (status = ADDED). Returns the updated candidate DTO.
+     * remains editable (pre–invite-sent). Returns the updated candidate DTO.
      */
     @Transactional
     public CandidateDTO deleteDocument(UUID id, String documentType) {
         CandidateEntity entity = candidateRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Candidate not found"));
         if (!EDITABLE_STATUSES.contains(entity.getStatus())) {
-            throw new CommonException("Only newly-added candidates can have documents removed.");
+            throw new CommonException("Documents can only be removed before an interview invite is sent.");
         }
 
         String type = documentType == null ? "" : documentType.trim().toLowerCase().replace('_', '-');

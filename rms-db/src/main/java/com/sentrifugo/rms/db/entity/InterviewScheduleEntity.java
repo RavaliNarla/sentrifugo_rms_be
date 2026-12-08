@@ -69,4 +69,14 @@ public class InterviewScheduleEntity extends BaseEntity<UUID> {
 
     @Column(name = "invite_responded_at")
     private LocalDateTime inviteRespondedAt;
+
+    /**
+     * Where the interview is held (invite + records). For Corporate scheduling a plant job,
+     * may be the plant or Corporate Office; otherwise typically the job location.
+     */
+    @Column(name = "interview_location_id")
+    private UUID interviewLocationId;
+
+    @Column(name = "interview_location_name", length = 255)
+    private String interviewLocationName;
 }

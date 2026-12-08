@@ -8,10 +8,12 @@ import com.sentrifugo.rms.authportal.dto.HrmsAccessResponse;
 import com.sentrifugo.rms.authportal.dto.LoginResponse;
 import com.sentrifugo.rms.common.exception.CommonException;
 import com.sentrifugo.rms.common.service.JwtTokenService;
+import com.sentrifugo.rms.common.service.PrivilegeLabels;
 import com.sentrifugo.rms.common.service.UserLocationService;
 import com.sentrifugo.rms.common.util.LocationScope;
 import com.sentrifugo.rms.common.util.SecurityUtils;
 import com.sentrifugo.rms.db.entity.UserEntity;
+import com.sentrifugo.rms.db.repository.RequisitionApproverRepository;
 import com.sentrifugo.rms.db.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,6 +46,7 @@ import java.util.Optional;
 public class HrmsLinkService {
 
     private final UserRepository userRepository;
+    private final RequisitionApproverRepository requisitionApproverRepository;
     private final JwtTokenService jwtTokenService;
     private final SecurityUtils securityUtils;
     private final UserLocationService userLocationService;
@@ -66,7 +69,7 @@ public class HrmsLinkService {
     public HrmsAccessResponse access(String authorization) {
         String token = bearer(authorization);
         Optional<UserEntity> user = matchRmsUser(identity(token));
-        if (user.isEmpty() || !visibleRole(user.get().getRole())) {
+        if (user.isEmpty() || !hasRmsAccess(user.get())) {
             return notListed();
         }
         UserEntity found = user.get();
@@ -82,7 +85,7 @@ public class HrmsLinkService {
         String token = bearer(authorization);
         SessionIdentity identity = identity(token);
         UserEntity user = matchRmsUser(identity)
-                .filter(u -> visibleRole(u.getRole()))
+                .filter(this::hasRmsAccess)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized for Recruitment."));
         user = syncLocationFromIam(user, token, identity);
         String rmsToken = jwtTokenService.issueAccessToken(user);
@@ -117,6 +120,8 @@ public class HrmsLinkService {
                 .locationName(user.getLocationName())
                 .corporateAccess(scope.corporate())
                 .privileges(securityUtils.getPrivileges(user.getId()))
+                .accessDetails(PrivilegeLabels.accessDetails(
+                        user, requisitionApproverRepository.findByApproverId(user.getId()).orElse(null)))
                 .build();
     }
 
@@ -301,13 +306,53 @@ public class HrmsLinkService {
         return iamBaseUrl.endsWith("/") ? iamBaseUrl.substring(0, iamBaseUrl.length() - 1) : iamBaseUrl;
     }
 
+    /**
+     * Prefer email + employee-code match. Fall back to either alone so IAM directory
+     * gaps (missing emp code on /auth/me path) do not falsely deny listed RMS users.
+     */
     private Optional<UserEntity> matchRmsUser(SessionIdentity identity) {
-        if (identity.empCode() == null || identity.empCode().isBlank()) {
+        String email = identity.email();
+        String empCode = identity.empCode() == null ? null : identity.empCode().trim();
+        if ((email == null || email.isBlank()) && (empCode == null || empCode.isBlank())) {
             return Optional.empty();
         }
-        return userRepository.findByEmailIgnoreCase(identity.email())
-                .filter(user -> user.getEmployeeId() != null
-                        && user.getEmployeeId().equalsIgnoreCase(identity.empCode()));
+        if (email != null && !email.isBlank() && empCode != null && !empCode.isBlank()) {
+            Optional<UserEntity> both = userRepository.findByEmailIgnoreCase(email.trim())
+                    .filter(user -> employeeIdsMatch(user.getEmployeeId(), empCode));
+            if (both.isPresent()) {
+                return both;
+            }
+        }
+        if (empCode != null && !empCode.isBlank()) {
+            Optional<UserEntity> byEmp = userRepository.findByEmployeeIdIgnoreCase(empCode);
+            if (byEmp.isPresent()) {
+                return byEmp;
+            }
+            // IAM sometimes zero-pads codes (01737 vs 1737).
+            String stripped = empCode.replaceFirst("^0+(?!$)", "");
+            if (!stripped.equals(empCode)) {
+                Optional<UserEntity> byStripped = userRepository.findByEmployeeIdIgnoreCase(stripped);
+                if (byStripped.isPresent()) {
+                    return byStripped;
+                }
+            }
+        }
+        if (email != null && !email.isBlank()) {
+            return userRepository.findByEmailIgnoreCase(email.trim());
+        }
+        return Optional.empty();
+    }
+
+    private static boolean employeeIdsMatch(String stored, String fromIam) {
+        if (stored == null || fromIam == null) {
+            return false;
+        }
+        if (stored.equalsIgnoreCase(fromIam)) {
+            return true;
+        }
+        String a = stored.replaceFirst("^0+(?!$)", "");
+        String b = fromIam.replaceFirst("^0+(?!$)", "");
+        return a.equalsIgnoreCase(b);
     }
 
     private static HrmsAccessResponse notListed() {
@@ -335,14 +380,36 @@ public class HrmsLinkService {
         return parts.isEmpty() ? null : String.join(",", parts);
     }
 
-    private static boolean visibleRole(String role) {
+    /** Any privilege flag or approver slot grants RMS entry (privilege remake). */
+    private boolean hasRmsAccess(UserEntity user) {
+        if (user == null) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(user.getPrivManageUsers())
+                || Boolean.TRUE.equals(user.getPrivManageMasters())
+                || Boolean.TRUE.equals(user.getPrivManageRequisitions())
+                || Boolean.TRUE.equals(user.getPrivManageCandidates())
+                || Boolean.TRUE.equals(user.getPrivManagePanels())
+                || Boolean.TRUE.equals(user.getPrivInterviewer())) {
+            return true;
+        }
+        if (userRepository.findById(user.getId()).isPresent()
+                && securityUtils.getPrivileges(user.getId()).values().stream().anyMatch(Boolean.TRUE::equals)) {
+            return true;
+        }
+        // Legacy role fallback while older rows still rely on role only
+        String role = user.getRole();
         if (role == null) {
             return false;
         }
         String normalized = role.trim().toLowerCase(Locale.ROOT);
         return normalized.equals("admin")
                 || normalized.equals("recruiter")
-                || normalized.equals("committee_member");
+                || normalized.equals("committee_member")
+                || normalized.contains("admin")
+                || normalized.contains("recruiter")
+                || normalized.contains("interviewer")
+                || normalized.contains("approver");
     }
 
     private static String bearer(String authorization) {

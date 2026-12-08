@@ -3,7 +3,6 @@ package com.sentrifugo.rms.masterportal.controller;
 import com.sentrifugo.rms.common.dto.ApiResponse;
 import com.sentrifugo.rms.common.util.LocationScope;
 import com.sentrifugo.rms.common.util.SecurityUtils;
-import com.sentrifugo.rms.db.enums.UserRole;
 import com.sentrifugo.rms.db.repository.ApprovedByRoleRepository;
 import com.sentrifugo.rms.db.repository.OfferTemplateRepository;
 import com.sentrifugo.rms.db.repository.StateRepository;
@@ -63,9 +62,7 @@ public class MasterDropdownController {
     @GetMapping("/get/panel-members")
     public ResponseEntity<ApiResponse<List<UserDTO>>> getPanelMembers() {
         LocationScope scope = LocationScope.of(securityUtils.getCurrentUser());
-        List<UserDTO> members = userRepository
-                .findByRoleIn(List.of(UserRole.RECRUITER.getValue(), UserRole.COMMITTEE_MEMBER.getValue()))
-                .stream()
+        List<UserDTO> members = userRepository.findInterviewers().stream()
                 .filter(u -> scope.corporate()
                         || (scope.locationId() != null && scope.locationId().equals(u.getLocationId())))
                 .map(u -> UserDTO.builder()
@@ -75,6 +72,8 @@ public class MasterDropdownController {
                         .email(u.getEmail())
                         .locationId(u.getLocationId())
                         .locationName(u.getLocationName())
+                        .corporateAccess(LocationScope.of(u).corporate())
+                        .privInterviewer(true)
                         .build())
                 .collect(Collectors.toList());
         return ResponseEntity.ok(ApiResponse.ok(members, "Panel members fetched successfully"));

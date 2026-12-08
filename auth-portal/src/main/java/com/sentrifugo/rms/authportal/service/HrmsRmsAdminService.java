@@ -69,6 +69,7 @@ public class HrmsRmsAdminService {
             byEmail.setEmail(email);
             byEmail.setEmployeeId(employeeId);
             byEmail.setPasswordHash(null);
+            applyDualAdminPrivileges(byEmail);
             UserEntity saved = userRepository.save(byEmail);
             return toDto(applyAdminLocation(saved, request));
         }
@@ -85,6 +86,7 @@ public class HrmsRmsAdminService {
             byEmp.setEmail(email);
             byEmp.setEmployeeId(employeeId);
             byEmp.setPasswordHash(null);
+            applyDualAdminPrivileges(byEmp);
             UserEntity saved = userRepository.save(byEmp);
             return toDto(applyAdminLocation(saved, request));
         }
@@ -95,8 +97,16 @@ public class HrmsRmsAdminService {
                 .email(email)
                 .employeeId(employeeId)
                 .build();
+        applyDualAdminPrivileges(entity);
         UserEntity saved = userRepository.save(entity);
         return toDto(applyAdminLocation(saved, request));
+    }
+
+    /** Org Admins → Add RMS Admin = both Admin privileges (Manage users + Manage master data). */
+    private void applyDualAdminPrivileges(UserEntity entity) {
+        entity.setPrivManageUsers(true);
+        entity.setPrivManageMasters(true);
+        entity.setRole(ROLE_ADMIN);
     }
 
     @Transactional
@@ -104,7 +114,10 @@ public class HrmsRmsAdminService {
         hrmsLinkService.requireValidSession(authorization);
         UserEntity entity = userRepository.findIncludingInactiveById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-        if (entity.getRole() == null || !ROLE_ADMIN.equalsIgnoreCase(entity.getRole())) {
+        boolean isAdmin = Boolean.TRUE.equals(entity.getPrivManageUsers())
+                || Boolean.TRUE.equals(entity.getPrivManageMasters())
+                || (entity.getRole() != null && ROLE_ADMIN.equalsIgnoreCase(entity.getRole()));
+        if (!isAdmin) {
             throw new CommonException("Only RMS Admin users can be toggled here.");
         }
         if (!Boolean.TRUE.equals(request.getActive())) {
@@ -182,7 +195,11 @@ public class HrmsRmsAdminService {
     }
 
     private static String labelFor(RequisitionApproverEntity row) {
-        String level = row.getApproverRole() == ApproverRole.L1 ? "L1" : "L2";
+        ApproverRole role = row.getApproverRole();
+        String level = role == null ? "Approver" : role.name();
+        if (role == ApproverRole.L1 && Boolean.TRUE.equals(row.getIsGenericL1())) {
+            return "Generic L1 Approver";
+        }
         String loc = row.getLocationName();
         if (loc == null || loc.isBlank()) {
             return level + " Approver in Recruitment";
