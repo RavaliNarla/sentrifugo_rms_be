@@ -257,6 +257,13 @@ public class InterviewSchedulingService {
                 ? (request.getRound() != null ? request.getRound() : 1)
                 : resolveAndValidateRound(request, candidates);
         String roundName = normalizeRoundName(request.getRoundName());
+        if (roundName != null) {
+            log.info("Scheduling round {} ({}) for {} candidate(s) reschedule={}",
+                    targetRound, roundName, candidates.size(), reschedule);
+        } else {
+            log.info("Scheduling round {} (no round name) for {} candidate(s) reschedule={}",
+                    targetRound, candidates.size(), reschedule);
+        }
 
         List<Slot> slots = resolveSlots(request, candidates, duration, breaks);
 
@@ -320,7 +327,7 @@ public class InterviewSchedulingService {
                     : resolveLocationName(candidate);
             String positionTitle = resolvePositionTitle(candidate);
             PendingMail mail = buildCandidateInviteEmail(
-                    candidate, slot, targetRound, roundName, panel, location, positionTitle, token);
+                    candidate, slot, targetRound, roundName, panel, location, positionTitle, token, reschedule);
             if (mail != null) {
                 mails.add(mail);
             }
@@ -589,18 +596,39 @@ public class InterviewSchedulingService {
         return events;
     }
 
+    /**
+     * Optional round label. Strips control characters (email-header / ICS safety), collapses
+     * whitespace, max 120. Brackets and other punctuation are kept — display layers HTML/ICS-escape.
+     */
     private static String normalizeRoundName(String raw) {
         if (raw == null) {
             return null;
         }
-        String trimmed = raw.trim();
-        if (trimmed.isEmpty()) {
+        StringBuilder sb = new StringBuilder(raw.length());
+        boolean pendingSpace = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\0' || Character.isISOControl(c)) {
+                continue;
+            }
+            if (Character.isWhitespace(c)) {
+                pendingSpace = sb.length() > 0;
+                continue;
+            }
+            if (pendingSpace) {
+                sb.append(' ');
+                pendingSpace = false;
+            }
+            sb.append(c);
+        }
+        String cleaned = sb.toString().trim();
+        if (cleaned.isEmpty()) {
             return null;
         }
-        if (trimmed.length() > 120) {
+        if (cleaned.length() > 120) {
             throw new CommonException("Round name must be at most 120 characters.");
         }
-        return trimmed;
+        return cleaned;
     }
 
     private void upsertRoundMeta(UUID candidateId, int round, String roundName, Slot slot) {
@@ -1018,7 +1046,7 @@ public class InterviewSchedulingService {
 
     private PendingMail buildCandidateInviteEmail(CandidateEntity candidate, Slot slot, int round, String roundName,
                                                   InterviewPanelEntity panel, String location,
-                                                  String positionTitle, UUID token) {
+                                                  String positionTitle, UUID token, boolean reschedule) {
         if (candidate.getEmail() == null || candidate.getEmail().isBlank()) {
             return null;
         }
@@ -1035,13 +1063,14 @@ public class InterviewSchedulingService {
         RmsEmailTemplates.BuiltEmail email = emailTemplates.interviewInvite(
                 candidate.getName(), positionTitle, round, resolvedRoundName,
                 slot.date(), slot.start(), slot.end(), location,
-                panel != null ? panel.getName() : null, acceptUrl, declineUrl);
+                panel != null ? panel.getName() : null, acceptUrl, declineUrl, reschedule);
+        String roundLabel = "Round " + Math.max(round, 1)
+                + (resolvedRoundName != null && !resolvedRoundName.isBlank()
+                ? " (" + resolvedRoundName + ")" : "");
         IcsCalendarBuilder.Event event = new IcsCalendarBuilder.Event(
                 token + "@invite.sentrifugo-rms",
                 "Interview" + (positionTitle != null ? " — " + positionTitle : "")
-                        + " (Round " + round
-                        + (resolvedRoundName != null && !resolvedRoundName.isBlank() ? " – " + resolvedRoundName : "")
-                        + ")",
+                        + " (" + roundLabel + ")",
                 "Please use Accept / Decline in your invite email to confirm. This calendar entry is a reminder only.",
                 location, slot.date(), slot.start(), slot.end());
         byte[] ics = IcsCalendarBuilder.singleEventIcs(event);

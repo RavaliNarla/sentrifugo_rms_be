@@ -129,31 +129,69 @@ public class RmsEmailTemplates {
         return new BuiltEmail(subject, frame(subject, body));
     }
 
-    // ── Interview invite (candidate) ──────────────────────────────────────
+    // ── Interview invite / reschedule (candidate) ─────────────────────────
 
+    /**
+     * Candidate interview invite. Round 1 and Round 2+ use different client wording;
+     * {@code reschedule=true} uses the reschedule draft for any round.
+     */
+    public BuiltEmail interviewInvite(String candidateName, String positionName, int round, String roundName,
+                                      LocalDate date, LocalTime start, LocalTime end, String location,
+                                      String panelName, String acceptUrl, String declineUrl, boolean reschedule) {
+        int safeRound = Math.max(round, 1);
+        String name = cleanRoundName(roundName);
+        // Subject: "Round 1 - Technical" (avoid nested brackets). Body Stage keeps "Round 1 (Technical)".
+        String stageSubject = formatRoundStageSubject(safeRound, name);
+        String timeLabel = IstTime.formatTime(start) + " – " + IstTime.formatTime(end);
+        String details = interviewDetailsListHtml(safeRound, name, date, timeLabel, location);
+
+        String subject;
+        String body;
+        if (reschedule) {
+            // Client template E: subject has position only — round stays in the body Stage line.
+            subject = "Interview Invitation: " + nz(positionName) + " – " + companyName;
+            body = p("Dear " + bold(esc(candidateName)) + ",")
+                    + p("Please note that your upcoming interview for the " + bold(esc(positionName))
+                    + " position at " + bold(esc(companyName))
+                    + " has been rescheduled. Please ignore the earlier schedule and find the updated details below.")
+                    + details
+                    + interviewPrepAndConfirm()
+                    + calendarNote()
+                    + actionButtons(acceptUrl, "Accept Interview", "#1b7a3d", declineUrl, "Decline Interview", "#a20e37")
+                    + teamHrSignOff();
+        } else if (safeRound <= 1) {
+            subject = "Interview Invitation: " + nz(positionName) + " – " + companyName
+                    + " (" + stageSubject + ")";
+            body = p("Dear " + bold(esc(candidateName)) + ",")
+                    + p("Thank you for your interest in " + bold(esc(companyName))
+                    + ". We are pleased to invite you to the first round of interviews for the "
+                    + bold(esc(positionName)) + " position.")
+                    + details
+                    + interviewPrepAndConfirm()
+                    + calendarNote()
+                    + actionButtons(acceptUrl, "Accept Interview", "#1b7a3d", declineUrl, "Decline Interview", "#a20e37")
+                    + teamHrSignOff();
+        } else {
+            subject = stageSubject + " Interview Invitation: " + nz(positionName) + " – " + companyName;
+            body = p("Dear " + bold(esc(candidateName)) + ",")
+                    + p("Thank you for taking the time to speak with our team during the previous round. "
+                    + "Based on our conversation, we are pleased to invite you to the next stage of the selection process for the "
+                    + bold(esc(positionName)) + " position at " + bold(esc(companyName)) + ".")
+                    + details
+                    + interviewPrepAndConfirm()
+                    + calendarNote()
+                    + actionButtons(acceptUrl, "Accept Interview", "#1b7a3d", declineUrl, "Decline Interview", "#a20e37")
+                    + teamHrSignOff();
+        }
+        return new BuiltEmail(sanitizeHeader(subject), frame(sanitizeHeader(subject), body));
+    }
+
+    /** @deprecated Prefer {@link #interviewInvite(String, String, int, String, LocalDate, LocalTime, LocalTime, String, String, String, String, boolean)} */
     public BuiltEmail interviewInvite(String candidateName, String positionName, int round, String roundName,
                                       LocalDate date, LocalTime start, LocalTime end, String location,
                                       String panelName, String acceptUrl, String declineUrl) {
-        String subject = "Interview Scheduled – " + nz(positionName) + " | " + companyName;
-        String roundLabel = "Round " + round + (roundName != null && !roundName.isBlank() ? " (" + roundName + ")" : "");
-        String timeLabel = IstTime.formatTime(start) + " – " + IstTime.formatTime(end);
-        String body = p("Dear " + bold(esc(candidateName)) + ",")
-                + p("Your interview has been scheduled with " + bold(esc(companyName))
-                + " for the position of " + bold(esc(positionName)) + ".")
-                + "<p style='margin:16px 0 6px;'><b><u>Interview Details</u></b></p>"
-                + "<ul style='margin:0 0 16px;padding-left:18px;line-height:1.6;'>"
-                + "<li><b>Round:</b> " + esc(roundLabel) + "</li>"
-                + "<li><b>Date:</b> " + IstTime.formatDate(date) + "</li>"
-                + "<li><b>Time:</b> " + esc(timeLabel) + "</li>"
-                + "<li><b>Interview Location:</b> " + esc(nz(location)) + "</li>"
-                + "<li><b>Interviewer:</b> " + esc(nz(panelName)) + "</li>"
-                + "</ul>"
-                + p("Please be available at the scheduled date and time.")
-                + p("You may also add this interview to your calendar using the calendar invitation included with this email.")
-                + calendarNote()
-                + actionButtons(acceptUrl, "Accept Interview", "#1b7a3d", declineUrl, "Decline Interview", "#a20e37")
-                + signOff();
-        return new BuiltEmail(subject, frame(subject, body));
+        return interviewInvite(candidateName, positionName, round, roundName, date, start, end, location,
+                panelName, acceptUrl, declineUrl, false);
     }
 
     // ── Qualify / Disqualify ──────────────────────────────────────────────
@@ -162,8 +200,8 @@ public class RmsEmailTemplates {
                                        int round, String roundName,
                                        boolean qualified, LocalDate interviewDate) {
         String outcome = qualified ? "Qualified" : "Disqualified";
-        String subject = "Interview Result – Round " + round
-                + (roundName != null && !roundName.isBlank() ? " (" + roundName + ")" : "")
+        String name = cleanRoundName(roundName);
+        String subject = "Interview Result – " + formatRoundStageSubject(round, name)
                 + " | " + nz(positionName);
         String body = p("Dear " + bold(esc(candidateName)) + ",")
                 + p("Thank you for attending the interview with " + bold(esc(companyName))
@@ -188,45 +226,49 @@ public class RmsEmailTemplates {
     public BuiltEmail offerLetter(String candidateName, String designation, String location,
                                   LocalDate joiningDate, LocalDate validUntil,
                                   String acceptUrl, String declineUrl, String hrContact) {
-        String subject = "Offer of Employment | " + companyName;
+        // Client Offer Rollout draft — wording kept word-for-word (Accept/Decline buttons are product-only).
+        String subject = "Offer of Employment – " + nz(designation) + " | " + companyName;
         String body = p("Dear " + bold(esc(candidateName)) + ",")
-                + p("We are delighted to offer you the opportunity to join " + bold(esc(companyName))
-                + " as " + bold(esc(designation)) + " at " + bold(esc(nz(location))) + ".")
-                + p("Your " + bold("Offer Letter") + " is attached for your review and includes the details of your proposed employment and applicable terms and conditions.")
-                + "<p style='margin:16px 0 6px;'><b><u>Offer Details</u></b></p>"
+                + p("With reference to your application and Interview process, we are delighted to offer you the opportunity to join "
+                + bold(esc(companyName)) + " as " + bold(esc(designation))
+                + " at our " + bold(esc(nz(location))) + " location.")
+                + p("Please find the " + bold("Offer Letter")
+                + " attached for your review. It includes complete details regarding your proposed employment, compensation, and applicable terms and conditions.")
+                + p("You will be given a detailed appointment order upon joining the company. Once we receive your acceptance, we will share a link for the Pre-Medical Examination, which is mandatory to complete before joining. Additionally, please ensure that your PAN is linked with your Aadhaar to enable us to complete the onboarding process.")
+                + "<p style='margin:16px 0 6px;'><b>Offer Details:</b></p>"
                 + "<ul style='margin:0 0 16px;padding-left:18px;line-height:1.6;'>"
                 + "<li><b>Position:</b> " + esc(nz(designation)) + "</li>"
                 + "<li><b>Location:</b> " + esc(nz(location)) + "</li>"
                 + "<li><b>Proposed Joining Date:</b> " + IstTime.formatDate(joiningDate) + "</li>"
-                + "<li><b>Offer Valid Until:</b> " + IstTime.formatDate(validUntil) + "</li>"
+                + "<li><b>Offer Valid Until Date:</b> " + IstTime.formatDate(validUntil) + "</li>"
                 + "</ul>"
-                + p("Please review the Offer Letter and confirm your decision within " + bold("3 working days") + " of receiving this email.")
+                + p("Please review the attached " + bold("Offer Letter")
+                + " and confirm your acceptance within " + bold("3 working days")
+                + " of receiving this email.")
                 + actionButtons(acceptUrl, "Accept Offer", "#1b7a3d", declineUrl, "Decline Offer", "#a20e37")
-                + (hrContact != null && !hrContact.isBlank()
-                ? p("If you have any questions or require clarification, please contact " + bold(esc(hrContact)) + ".")
-                : "")
                 + p("We look forward to having you join the " + bold("Sagar Cements family")
                 + " and wish you a rewarding journey with us.")
-                + warmSignOff();
+                + teamHrSignOff();
         return new BuiltEmail(subject, frame(subject, body));
     }
 
     public BuiltEmail offerAccepted(String candidateName, String designation, String location, LocalDate joiningDate) {
-        String subject = "Offer Acceptance Confirmed | " + companyName;
+        String subject = "Offer Acceptance Confirmation – " + nz(designation) + " | " + companyName;
         String body = p("Dear " + bold(esc(candidateName)) + ",")
+                + p("Congratulations &amp; Warm welcome to " + bold(esc(companyName)) + ".!")
                 + p("Thank you for accepting our offer to join " + bold(esc(companyName)) + ".")
                 + p("We are pleased to have you join us as " + bold(esc(nz(designation)))
                 + " at " + bold(esc(nz(location)))
                 + ". Your acceptance has been successfully recorded, and our team will be in touch with you regarding the next steps and joining formalities.")
-                + "<p style='margin:16px 0 6px;'><b>Offer Details</b></p>"
+                + "<p style='margin:16px 0 6px;'><b>Offer Details:</b></p>"
                 + "<ul style='margin:0 0 16px;padding-left:18px;line-height:1.6;'>"
                 + "<li><b>Position:</b> " + esc(nz(designation)) + "</li>"
                 + "<li><b>Location:</b> " + esc(nz(location)) + "</li>"
-                + "<li><b>Joining Date:</b> " + IstTime.formatDate(joiningDate) + "</li>"
+                + "<li><b>Proposed Joining Date:</b> " + IstTime.formatDate(joiningDate) + "</li>"
                 + "</ul>"
                 + p("We are pleased to welcome you to the " + bold("Sagar Cements family")
                 + " and look forward to your journey with the organization.")
-                + warmSignOff();
+                + teamHrSignOff();
         return new BuiltEmail(subject, frame(subject, body));
     }
 
@@ -416,6 +458,71 @@ public class RmsEmailTemplates {
     private String warmSignOff() {
         return "<p style='margin-top:22px;'>Warm regards,<br/><b>Human Resources</b><br/><b>"
                 + esc(companyName) + "</b></p>";
+    }
+
+    private String teamHrSignOff() {
+        return "<p style='margin-top:22px;'>Regards,<br/><b>Team HR</b><br/>"
+                + esc(companyName) + "</p>";
+    }
+
+    /** Plain text stage label — Interview Pool / email body style: {@code Round 2 (Managerial)}. */
+    private static String formatRoundStage(int round, String roundName) {
+        String base = "Round " + Math.max(round, 1);
+        if (roundName == null || roundName.isBlank()) {
+            return base;
+        }
+        return base + " (" + roundName + ")";
+    }
+
+    /** Subject-line stage: {@code Round 2 - Managerial} (no nested parentheses). */
+    private static String formatRoundStageSubject(int round, String roundName) {
+        String base = "Round " + Math.max(round, 1);
+        if (roundName == null || roundName.isBlank()) {
+            return base;
+        }
+        return base + " - " + roundName;
+    }
+
+    private static String cleanRoundName(String roundName) {
+        if (roundName == null) {
+            return null;
+        }
+        String trimmed = roundName.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /**
+     * Stage HTML: structural parentheses around an HTML-escaped name so user text like
+     * {@code Tech (L1)} or {@code </li><script>} cannot break markup or look like injection.
+     */
+    private String interviewDetailsListHtml(int round, String roundName, LocalDate date, String timeLabel, String location) {
+        String stageHtml = "Round " + Math.max(round, 1);
+        if (roundName != null && !roundName.isBlank()) {
+            stageHtml = stageHtml + " (" + esc(roundName) + ")";
+        }
+        return "<p style='margin:16px 0 6px;'><b>Interview Details:</b></p>"
+                + "<ul style='margin:0 0 16px;padding-left:18px;line-height:1.6;'>"
+                + "<li><b>Stage:</b> " + stageHtml + "</li>"
+                + "<li><b>Date:</b> " + IstTime.formatDate(date) + "</li>"
+                + "<li><b>Time:</b> " + esc(timeLabel) + "</li>"
+                + "<li><b>Interview Location:</b> " + esc(nz(location)) + "</li>"
+                + "<li><b>Interview link to join:</b> -</li>"
+                + "<li><b>Mode of Interview:</b> -</li>"
+                + "</ul>";
+    }
+
+    /** Strip CR/LF/tabs so values never split email subject/headers. */
+    private static String sanitizeHeader(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
+    }
+
+    private String interviewPrepAndConfirm() {
+        return p(bold("To ensure a smooth start, please login 5 minutes prior to your scheduled interview time. "
+                + "We also request that you dress in professional attire for the interview."))
+                + p("Please confirm your availability by clicking one of the response buttons below so your decision is recorded in our system:");
     }
 
     private String calendarNote() {
