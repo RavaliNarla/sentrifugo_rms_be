@@ -65,25 +65,24 @@ public class UserDTO {
      */
     private String approverAccess;
 
-    /** L1 department (required for non-generic L1). */
+    /** @deprecated Plant_13 — department no longer used for L1. */
     private UUID approverDepartmentId;
+    /** @deprecated Plant_13 */
     private String approverDepartmentName;
 
-    /** Corporate Generic L1 (multiple allowed). */
+    /** @deprecated Plant_13 — Generic L1 removed. */
     private Boolean approverGenericL1;
 
-    /** L3: {@code CORPORATE_OFFICE} or {@code PLANT}. */
+    /** @deprecated Plant_13 — L3 always plant lane. */
     private String approverL3Lane;
 
-    /** L3: {@code REQUISITION}, {@code OFFER}, or {@code BOTH}. */
+    /** @deprecated Plant_13 — L3 always BOTH. */
     private String approverL3Scope;
 
-    /** Slot location (work plant for L1/L2; Corporate for Generic L1 / L3). */
+    /** Slot location (work plant for L1/L2; Corporate for L3). */
     private UUID approverLocationId;
     private String approverLocationName;
 
-    /**
-     * Required when clearing/replacing a unique slot (dept L1 or L2).
-     */
+    /** @deprecated Plant_13 — no forced replacement for multi slots. */
     private UUID replacementUserId;
 }

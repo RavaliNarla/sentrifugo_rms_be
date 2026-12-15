@@ -2,12 +2,10 @@ package com.sentrifugo.rms.common.service;
 
 import com.sentrifugo.rms.common.approver.ApprovalPath;
 import com.sentrifugo.rms.common.approver.ApproverLane;
-import com.sentrifugo.rms.common.approver.ApproverScope;
 import com.sentrifugo.rms.common.exception.CommonException;
 import com.sentrifugo.rms.common.util.LocationScope;
 import com.sentrifugo.rms.db.entity.LocationEntity;
 import com.sentrifugo.rms.db.entity.RequisitionApproverEntity;
-import com.sentrifugo.rms.db.entity.UserEntity;
 import com.sentrifugo.rms.db.enums.ApproverRole;
 import com.sentrifugo.rms.db.repository.LocationRepository;
 import com.sentrifugo.rms.db.repository.RequisitionApproverRepository;
@@ -17,12 +15,12 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * Resolves L1/L2/L3 slots for the privilege remake (dept L1, Generic L1, multi L3).
+ * Plant_13: multi L1/L2 per location (any one), no department / Generic L1;
+ * Corporate L3 for plant chains only (requisitions + offers).
  */
 @Service
 @RequiredArgsConstructor
@@ -32,12 +30,24 @@ public class ApproverRoutingService {
     private final LocationRepository locationRepository;
     private final UserRepository userRepository;
 
+    /** Requisition path: by creator only (ignore job header location). */
+    public ApprovalPath resolveRequisitionPath(boolean creatorCorporate) {
+        return creatorCorporate ? ApprovalPath.CORP_CHAIN : ApprovalPath.PLANT_CHAIN;
+    }
+
+    /** Offer path: by job position location only. */
+    public ApprovalPath resolveOfferPath(UUID positionLocationId, String positionLocationName) {
+        return isCorporateLocation(positionLocationId, positionLocationName)
+                ? ApprovalPath.CORP_CHAIN
+                : ApprovalPath.PLANT_CHAIN;
+    }
+
+    /**
+     * @deprecated Plant_13 — use {@link #resolveRequisitionPath(boolean)} or {@link #resolveOfferPath}.
+     */
+    @Deprecated
     public ApprovalPath resolvePath(boolean creatorCorporate, UUID jobLocationId, String jobLocationName) {
-        boolean jobCorporate = isCorporateLocation(jobLocationId, jobLocationName);
-        if (creatorCorporate) {
-            return jobCorporate ? ApprovalPath.CORP_FOR_CORP : ApprovalPath.CORP_FOR_PLANT;
-        }
-        return ApprovalPath.PLANT_CREATED;
+        return resolveRequisitionPath(creatorCorporate);
     }
 
     public boolean isCorporateUser(UUID userId) {
@@ -68,210 +78,118 @@ public class ApproverRoutingService {
         return LocationScope.isCorporateLocation(locationName, null);
     }
 
-    /** L1 holders who should be notified / can decide for this requisition at L1. */
-    public List<RequisitionApproverEntity> findL1Approvers(
-            ApprovalPath path, UUID jobLocationId, UUID departmentId, String departmentName) {
-        UUID corporateId = resolveCorporateLocationId();
-        return switch (path) {
-            case PLANT_CREATED, CORP_FOR_CORP -> findDeptL1(jobLocationId, departmentId, departmentName);
-            case CORP_FOR_PLANT -> findGenericL1(corporateId);
-        };
+    /**
+     * Location used for L1/L2 slot lookup on a path.
+     * Plant chain → plant location (job/header/position). Corp chain → Corporate Office.
+     */
+    public UUID resolveL1L2LocationId(ApprovalPath path, UUID plantOrJobLocationId) {
+        if (path == ApprovalPath.CORP_CHAIN) {
+            return resolveCorporateLocationId();
+        }
+        return plantOrJobLocationId;
     }
 
-    public List<RequisitionApproverEntity> findL2Approvers(ApprovalPath path, UUID jobLocationId) {
-        UUID loc = switch (path) {
-            case PLANT_CREATED -> jobLocationId;
-            case CORP_FOR_PLANT, CORP_FOR_CORP -> resolveCorporateLocationId();
-        };
-        if (loc == null) {
+    public List<RequisitionApproverEntity> findL1Approvers(UUID locationId) {
+        if (locationId == null) {
             return List.of();
         }
-        return requisitionApproverRepository.findByApproverRoleAndLocationId(ApproverRole.L2, loc).stream()
-                .filter(a -> !Boolean.TRUE.equals(a.getIsGenericL1()))
-                .collect(Collectors.toList());
+        return requisitionApproverRepository.findByApproverRoleAndLocationId(ApproverRole.L1, locationId);
     }
 
-    /** Plant-lane L3 for requisitions (REQUISITION or BOTH). */
-    public List<RequisitionApproverEntity> findPlantLaneL3ForRequisition() {
+    public List<RequisitionApproverEntity> findL2Approvers(UUID locationId) {
+        if (locationId == null) {
+            return List.of();
+        }
+        return requisitionApproverRepository.findByApproverRoleAndLocationId(ApproverRole.L2, locationId);
+    }
+
+    /** All Corporate L3 approvers (plant req + offer). */
+    public List<RequisitionApproverEntity> findPlantL3() {
         return requisitionApproverRepository.findByApproverRole(ApproverRole.L3).stream()
-                .filter(a -> ApproverLane.PLANT.equalsIgnoreCase(a.getL3Lane()))
-                .filter(a -> ApproverScope.coversRequisition(a.getL3Scope()))
+                .filter(a -> a.getL3Lane() == null
+                        || ApproverLane.PLANT.equalsIgnoreCase(a.getL3Lane())
+                        || ApproverLane.CORPORATE_OFFICE.equalsIgnoreCase(a.getL3Lane()))
                 .collect(Collectors.toList());
     }
 
-    public List<RequisitionApproverEntity> findPlantLaneL3ForOffer() {
-        return requisitionApproverRepository.findByApproverRole(ApproverRole.L3).stream()
-                .filter(a -> ApproverLane.PLANT.equalsIgnoreCase(a.getL3Lane()))
-                .filter(a -> ApproverScope.coversOffer(a.getL3Scope()))
-                .collect(Collectors.toList());
-    }
-
-    public List<RequisitionApproverEntity> findCorporateOfficeL3ForOffer() {
-        return requisitionApproverRepository.findByApproverRole(ApproverRole.L3).stream()
-                .filter(a -> ApproverLane.CORPORATE_OFFICE.equalsIgnoreCase(a.getL3Lane()))
-                .filter(a -> ApproverScope.coversOffer(a.getL3Scope()))
-                .collect(Collectors.toList());
-    }
-
-    public boolean canActAsL1(RequisitionApproverEntity approver, ApprovalPath path,
-                              UUID jobLocationId, UUID departmentId, String departmentName) {
-        if (approver == null || approver.getApproverRole() != ApproverRole.L1) {
+    public boolean canActAsL1(RequisitionApproverEntity approver, UUID locationId) {
+        if (approver == null || approver.getApproverRole() != ApproverRole.L1 || locationId == null) {
             return false;
         }
-        return findL1Approvers(path, jobLocationId, departmentId, departmentName).stream()
-                .anyMatch(a -> a.getApproverId().equals(approver.getApproverId()));
+        return locationId.equals(approver.getLocationId());
     }
 
-    public boolean canActAsL2(RequisitionApproverEntity approver, ApprovalPath path, UUID jobLocationId) {
-        if (approver == null || approver.getApproverRole() != ApproverRole.L2) {
+    public boolean canActAsL2(RequisitionApproverEntity approver, UUID locationId) {
+        if (approver == null || approver.getApproverRole() != ApproverRole.L2 || locationId == null) {
             return false;
         }
-        return findL2Approvers(path, jobLocationId).stream()
-                .anyMatch(a -> a.getApproverId().equals(approver.getApproverId()));
+        return locationId.equals(approver.getLocationId());
     }
 
+    public boolean canActAsPlantL3(RequisitionApproverEntity approver) {
+        return approver != null && approver.getApproverRole() == ApproverRole.L3;
+    }
+
+    /** @deprecated use {@link #canActAsPlantL3} */
+    @Deprecated
     public boolean canActAsPlantL3ForRequisition(RequisitionApproverEntity approver) {
-        if (approver == null || approver.getApproverRole() != ApproverRole.L3) {
-            return false;
-        }
-        return ApproverLane.PLANT.equalsIgnoreCase(approver.getL3Lane())
-                && ApproverScope.coversRequisition(approver.getL3Scope());
+        return canActAsPlantL3(approver);
     }
 
+    /** @deprecated use {@link #canActAsPlantL3} */
+    @Deprecated
     public boolean canActAsPlantL3ForOffer(RequisitionApproverEntity approver) {
-        if (approver == null || approver.getApproverRole() != ApproverRole.L3) {
-            return false;
-        }
-        return ApproverLane.PLANT.equalsIgnoreCase(approver.getL3Lane())
-                && ApproverScope.coversOffer(approver.getL3Scope());
+        return canActAsPlantL3(approver);
     }
 
-    public boolean canActAsCorpOfficeL3ForOffer(RequisitionApproverEntity approver) {
-        if (approver == null || approver.getApproverRole() != ApproverRole.L3) {
-            return false;
-        }
-        return ApproverLane.CORPORATE_OFFICE.equalsIgnoreCase(approver.getL3Lane())
-                && ApproverScope.coversOffer(approver.getL3Scope());
-    }
-
-    /**
-     * Pre-submit checks. Returns human-readable missing-slot messages (empty = OK).
-     */
-    public List<String> missingSlotsForRequisition(
-            ApprovalPath path, UUID jobLocationId, String jobLocationName,
-            UUID departmentId, String departmentName) {
+    public List<String> missingSlots(ApprovalPath path, UUID plantOrJobLocationId, String plantOrJobLocationName) {
         List<String> missing = new ArrayList<>();
-        String locLabel = jobLocationName != null && !jobLocationName.isBlank() ? jobLocationName : "this location";
-        String deptLabel = departmentName != null && !departmentName.isBlank() ? departmentName : "this department";
+        UUID l1l2Loc = resolveL1L2LocationId(path, plantOrJobLocationId);
+        String locLabel = path == ApprovalPath.CORP_CHAIN
+                ? "Corporate Office"
+                : (plantOrJobLocationName != null && !plantOrJobLocationName.isBlank()
+                ? plantOrJobLocationName : "this plant");
 
-        if (findL1Approvers(path, jobLocationId, departmentId, departmentName).isEmpty()) {
-            missing.add(switch (path) {
-                case PLANT_CREATED ->
-                        "No L1 Approver is configured for " + locLabel + " / " + deptLabel
-                                + ". Ask an RMS Admin to assign a department L1.";
-                case CORP_FOR_PLANT ->
-                        "No Corporate Generic L1 Approver is configured. Ask an RMS Admin to add one "
-                                + "(needed when Corporate creates jobs for a plant).";
-                case CORP_FOR_CORP ->
-                        "No L1 Approver is configured for Corporate Office / " + deptLabel
-                                + ". Ask an RMS Admin to assign a department L1.";
-            });
+        if (findL1Approvers(l1l2Loc).isEmpty()) {
+            missing.add("No L1 Approver is configured for " + locLabel
+                    + ". Ask an RMS Admin to assign one or more L1 Approvers.");
         }
-        if (findL2Approvers(path, jobLocationId).isEmpty()) {
-            String l2Loc = path == ApprovalPath.PLANT_CREATED ? locLabel : "Corporate Office";
-            missing.add("No L2 Approver is configured for " + l2Loc
-                    + ". Ask an RMS Admin to assign an L2 for that location.");
+        if (findL2Approvers(l1l2Loc).isEmpty()) {
+            missing.add("No L2 Approver is configured for " + locLabel
+                    + ". Ask an RMS Admin to assign one or more L2 Approvers.");
         }
-        if (path != ApprovalPath.CORP_FOR_CORP && findPlantLaneL3ForRequisition().isEmpty()) {
-            missing.add("No Corporate plant-lane L3 Approver (Requisition or Both) is configured. "
-                    + "Ask an RMS Admin to add an L3 for plant locations.");
+        if (path.needsL3() && findPlantL3().isEmpty()) {
+            missing.add("No Corporate L3 Approver is configured for plant approvals. "
+                    + "Ask an RMS Admin to assign one or more L3 Approvers at Corporate Office.");
         }
         return missing;
     }
 
-    public List<String> missingSlotsForOffer(
-            ApprovalPath path, UUID jobLocationId, String jobLocationName,
-            UUID departmentId, String departmentName) {
-        List<String> missing = missingSlotsForRequisition(path, jobLocationId, jobLocationName, departmentId, departmentName);
-        // Corp-for-corp offers need office L3; plant paths need plant-lane offer L3 (req check only covers req/both).
-        if (path == ApprovalPath.CORP_FOR_CORP) {
-            if (findCorporateOfficeL3ForOffer().isEmpty()) {
-                missing.add("No Corporate-office L3 Approver (Offer) is configured. "
-                        + "Ask an RMS Admin to add an L3 for Corporate Office offers.");
-            }
-            // Remove plant-lane L3 message if it was added (corp-for-corp req path doesn't need it)
-            missing.removeIf(m -> m.contains("plant-lane L3"));
-        } else if (findPlantLaneL3ForOffer().isEmpty()) {
-            boolean already = missing.stream().anyMatch(m -> m.contains("plant-lane L3"));
-            if (!already) {
-                missing.add("No Corporate plant-lane L3 Approver (Offer or Both) is configured. "
-                        + "Ask an RMS Admin to add an L3 for plant offers.");
-            }
+    public void assertCanSubmit(ApprovalPath path, UUID plantOrJobLocationId, String plantOrJobLocationName) {
+        List<String> missing = missingSlots(path, plantOrJobLocationId, plantOrJobLocationName);
+        if (!missing.isEmpty()) {
+            throw new CommonException(String.join(" ", missing));
         }
-        return missing;
     }
 
     public void assertCanSubmitRequisition(ApprovalPath path, UUID jobLocationId, String jobLocationName,
                                            UUID departmentId, String departmentName) {
-        List<String> missing = missingSlotsForRequisition(path, jobLocationId, jobLocationName, departmentId, departmentName);
-        if (!missing.isEmpty()) {
-            throw new CommonException(String.join(" ", missing));
-        }
+        assertCanSubmit(path, jobLocationId, jobLocationName);
     }
 
     public void assertCanSubmitOffer(ApprovalPath path, UUID jobLocationId, String jobLocationName,
                                      UUID departmentId, String departmentName) {
-        List<String> missing = missingSlotsForOffer(path, jobLocationId, jobLocationName, departmentId, departmentName);
-        if (!missing.isEmpty()) {
-            throw new CommonException(String.join(" ", missing));
-        }
-    }
-
-    private List<RequisitionApproverEntity> findDeptL1(UUID locationId, UUID departmentId, String departmentName) {
-        if (locationId == null) {
-            return List.of();
-        }
-        return requisitionApproverRepository.findByApproverRoleAndLocationId(ApproverRole.L1, locationId).stream()
-                .filter(a -> !Boolean.TRUE.equals(a.getIsGenericL1()))
-                .filter(a -> matchesDepartment(a, departmentId, departmentName))
-                .collect(Collectors.toList());
-    }
-
-    private List<RequisitionApproverEntity> findGenericL1(UUID corporateLocationId) {
-        if (corporateLocationId == null) {
-            return List.of();
-        }
-        return requisitionApproverRepository.findByApproverRoleAndLocationId(ApproverRole.L1, corporateLocationId).stream()
-                .filter(a -> Boolean.TRUE.equals(a.getIsGenericL1()))
-                .collect(Collectors.toList());
-    }
-
-    private boolean matchesDepartment(RequisitionApproverEntity a, UUID departmentId, String departmentName) {
-        if (departmentId != null && a.getDepartmentId() != null) {
-            return departmentId.equals(a.getDepartmentId());
-        }
-        if (departmentName != null && a.getDepartmentName() != null) {
-            return departmentName.trim().equalsIgnoreCase(a.getDepartmentName().trim());
-        }
-        return departmentId == null && departmentName == null;
+        assertCanSubmit(path, jobLocationId, jobLocationName);
     }
 
     public String labelFor(RequisitionApproverEntity row) {
         if (row.getApproverRole() == ApproverRole.L3) {
-            String lane = ApproverLane.CORPORATE_OFFICE.equalsIgnoreCase(row.getL3Lane())
-                    ? "Corporate Office" : "Plant";
-            String scope = row.getL3Scope() != null ? row.getL3Scope().toLowerCase(Locale.ROOT) : "";
-            return "L3 Approver (" + lane + " / " + scope + ")";
-        }
-        if (row.getApproverRole() == ApproverRole.L1 && Boolean.TRUE.equals(row.getIsGenericL1())) {
-            return "Generic L1 Approver";
-        }
-        if (row.getApproverRole() == ApproverRole.L1) {
-            String dept = row.getDepartmentName() != null ? " / " + row.getDepartmentName() : "";
-            String loc = row.getLocationName() != null ? row.getLocationName() : "location";
-            return "L1 Approver for " + loc + dept;
+            return "L3 Approver (plant requisitions and offers)";
         }
         String loc = row.getLocationName() != null ? row.getLocationName() : "location";
+        if (row.getApproverRole() == ApproverRole.L1) {
+            return "L1 Approver for " + loc;
+        }
         return "L2 Approver for " + loc;
     }
 }

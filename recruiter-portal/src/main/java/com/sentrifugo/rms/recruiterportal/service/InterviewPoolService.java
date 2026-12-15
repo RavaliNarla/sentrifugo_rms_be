@@ -65,10 +65,11 @@ public class InterviewPoolService {
     private final ObjectMapper objectMapper;
     private final RmsEmailTemplates emailTemplates;
     private final PlantDataAccess plantDataAccess;
+    private final HrmsOnboardingPushService hrmsOnboardingPushService;
 
     private static final List<CandidateStatus> INTERVIEW_POOL_STATUSES =
             List.of(CandidateStatus.INVITE_SENT, CandidateStatus.SCHEDULED, CandidateStatus.DECLINED,
-                    CandidateStatus.QUALIFIED, CandidateStatus.DISQUALIFIED);
+                    CandidateStatus.QUALIFIED, CandidateStatus.DISQUALIFIED, CandidateStatus.SENT_TO_ONBOARDING);
 
     /** round = optional round filter (R1, R2, ...); null = all rounds. */
     public Page<InterviewScheduleDTO> getInterviewPool(UUID positionId, List<CandidateStatus> statuses, Integer round,
@@ -80,6 +81,42 @@ public class InterviewPoolService {
                 ? candidateRepository.search(positionId, effectiveStatuses, searchText, pageRequest)
                 : candidateRepository.searchByRound(positionId, effectiveStatuses, searchText, round, pageRequest);
         return candidatesPage.map(c -> toDto(c, null, true));
+    }
+
+    /**
+     * P_19: QUALIFIED → HRMS onboarding (joining date = today). Not {@code @Transactional} —
+     * HRMS HTTP must not hold a DB connection.
+     */
+    public int sendToOnboarding(List<UUID> candidateIds, String hrmsAuthorization) {
+        if (hrmsAuthorization == null || hrmsAuthorization.isBlank()) {
+            throw new CommonException("HRMS session is required. Re-enter Recruitment from HRMS and try again.");
+        }
+        if (candidateIds == null || candidateIds.isEmpty()) {
+            throw new CommonException("Select at least one R# QUALIFIED candidate.");
+        }
+        LocalDate joiningDate = IstTime.today();
+        int sent = 0;
+        for (UUID candidateId : candidateIds) {
+            CandidateEntity candidate = candidateRepository.findById(candidateId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Candidate not found"));
+            plantDataAccess.assertPositionAccessible(candidate.getPositionId());
+            if (candidate.getStatus() == CandidateStatus.SENT_TO_ONBOARDING
+                    || (candidate.getHrmsOnboardingId() != null && !candidate.getHrmsOnboardingId().isBlank())) {
+                throw new CommonException(
+                        "Candidate '" + candidate.getName() + "' was already sent to onboarding.");
+            }
+            if (candidate.getStatus() != CandidateStatus.QUALIFIED) {
+                throw new CommonException(
+                        "Candidate '" + candidate.getName() + "' must be QUALIFIED to send to onboarding.");
+            }
+            String onboardingId = hrmsOnboardingPushService.pushCandidate(
+                    candidateId, joiningDate, hrmsAuthorization);
+            candidate.setHrmsOnboardingId(onboardingId);
+            candidate.setStatus(CandidateStatus.SENT_TO_ONBOARDING);
+            candidateRepository.save(candidate);
+            sent++;
+        }
+        return sent;
     }
 
     /** Levels (rounds) present in this position's Interview Pool, ascending - always includes 1. */

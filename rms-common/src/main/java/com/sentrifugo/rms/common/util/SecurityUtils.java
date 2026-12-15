@@ -9,8 +9,6 @@ import com.sentrifugo.rms.db.repository.InterviewRoundMetaRepository;
 import com.sentrifugo.rms.db.repository.InterviewScheduleRepository;
 import com.sentrifugo.rms.db.repository.RequisitionApproverRepository;
 import com.sentrifugo.rms.db.repository.UserRepository;
-import com.sentrifugo.rms.common.approver.ApproverLane;
-import com.sentrifugo.rms.common.approver.ApproverScope;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -128,14 +126,10 @@ public class SecurityUtils {
                 privileges.put("RequisitionApprovals", true);
                 privileges.put("OfferApprovals", true);
             } else if (role == ApproverRole.L3) {
+                // Plant_13: L3 handles plant requisitions and offers
                 privileges.put("L3Approval", true);
-                boolean corporateOfferLane = ApproverLane.CORPORATE_OFFICE.equalsIgnoreCase(slot.getL3Lane());
-                if (corporateOfferLane || ApproverScope.coversOffer(slot.getL3Scope())) {
-                    privileges.put("OfferApprovals", true);
-                }
-                if (!corporateOfferLane && ApproverScope.coversRequisition(slot.getL3Scope())) {
-                    privileges.put("RequisitionApprovals", true);
-                }
+                privileges.put("RequisitionApprovals", true);
+                privileges.put("OfferApprovals", true);
             }
         }
 
@@ -157,11 +151,8 @@ public class SecurityUtils {
         return false;
     }
 
-    /** Whether this L3 slot covers requisition approvals. */
+    /** Whether this L3 slot covers requisition approvals (Plant_13: all L3). */
     public static boolean isRequisitionL3(RequisitionApproverEntity a) {
-        return a != null
-                && a.getApproverRole() == ApproverRole.L3
-                && ApproverLane.PLANT.equalsIgnoreCase(a.getL3Lane())
-                && ApproverScope.coversRequisition(a.getL3Scope());
+        return a != null && a.getApproverRole() == ApproverRole.L3;
     }
 }

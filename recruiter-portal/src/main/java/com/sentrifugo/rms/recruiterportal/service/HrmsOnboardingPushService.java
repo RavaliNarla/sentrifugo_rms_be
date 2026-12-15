@@ -23,12 +23,13 @@ import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
+import java.time.LocalDate;
 import java.util.Locale;
 import java.util.UUID;
 
 /**
- * Pushes an ACCEPTED offer's candidate into HRMS onboarding using the
- * recruiter's live HRMS Bearer token ({@code X-Hrms-Authorization}).
+ * Pushes a candidate into HRMS onboarding using the recruiter's live HRMS Bearer token
+ * ({@code X-Hrms-Authorization}). Resume upload first, then POST /onboarding.
  */
 @Slf4j
 @Service
@@ -46,15 +47,27 @@ public class HrmsOnboardingPushService {
     private final FileStorageService fileStorageService;
 
     /**
-     * Uploads resume then creates onboarding. Returns HRMS onboarding id.
+     * Legacy offer-pool path: uses the offer's joining date.
+     * Prefer {@link #pushCandidate(UUID, LocalDate, String)} from Interview Pool (P_19).
      */
     public String pushOfferAccepted(UUID offerId, String hrmsAuthorization) {
+        CandidateOfferEntity offer = candidateOfferRepository.findById(offerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Offer not found"));
+        return pushCandidate(offer.getCandidateId(), offer.getJoiningDate(), hrmsAuthorization);
+    }
+
+    /**
+     * Uploads resume then creates onboarding. Returns HRMS onboarding id.
+     * {@code joiningDate} should be today when called from Interview Pool (HRMS can revise later).
+     */
+    public String pushCandidate(UUID candidateId, LocalDate joiningDate, String hrmsAuthorization) {
         if (hrmsAuthorization == null || hrmsAuthorization.isBlank()) {
             throw new CommonException("HRMS session is required. Re-enter Recruitment from HRMS and try again.");
         }
-        CandidateOfferEntity offer = candidateOfferRepository.findById(offerId)
-                .orElseThrow(() -> new ResourceNotFoundException("Offer not found"));
-        CandidateEntity candidate = candidateRepository.findById(offer.getCandidateId())
+        if (joiningDate == null) {
+            throw new CommonException("Joining date is required for HRMS onboarding.");
+        }
+        CandidateEntity candidate = candidateRepository.findById(candidateId)
                 .orElseThrow(() -> new ResourceNotFoundException("Candidate not found"));
         if (candidate.getResumeUrl() == null || candidate.getResumeUrl().isBlank()) {
             throw new CommonException("Candidate '" + candidate.getName() + "' has no resume on file.");
@@ -100,16 +113,16 @@ public class HrmsOnboardingPushService {
                             businessUnitHrmsId,
                             departmentHrmsId,
                             designationHrmsId,
-                            offer.getJoiningDate(),
+                            joiningDate,
                             assetId
                     ));
-            log.info("HRMS onboarding created for candidate {} (offer {}): onboardingId={}, resumeAssetId={}",
-                    candidate.getId(), offerId, onboardingId, assetId);
+            log.info("HRMS onboarding created for candidate {}: onboardingId={}, resumeAssetId={}, joiningDate={}",
+                    candidate.getId(), onboardingId, assetId, joiningDate);
             return onboardingId;
         } catch (CommonException ex) {
             throw ex;
         } catch (Exception ex) {
-            log.error("HRMS onboarding push failed for offer {}: {}", offerId, ex.getMessage(), ex);
+            log.error("HRMS onboarding push failed for candidate {}: {}", candidateId, ex.getMessage(), ex);
             throw new CommonException(readablePushFailure(candidate.getName(), ex));
         }
     }

@@ -1,13 +1,17 @@
 package com.sentrifugo.rms.common.approver;
 
 /**
- * How a requisition/offer routes through L1 → L2 → (optional) L3.
+ * Plant_13 approval chains.
+ * <ul>
+ *   <li>{@link #PLANT_CHAIN} — L1 → L2 → Corporate L3 (requisitions created by plant; offers for plant positions)</li>
+ *   <li>{@link #CORP_CHAIN} — L1 → L2 only (requisitions created by Corporate; offers for Corporate positions)</li>
+ * </ul>
  */
 public enum ApprovalPath {
-    /** Plant user created a plant-location job: plant dept L1 → plant L2 → plant-lane L3. */
-    PLANT_CREATED,
-    /** Corporate user created for a plant location: Generic L1 → corp L2 → plant-lane L3. */
-    CORP_FOR_PLANT,
-    /** Corporate user created for Corporate Office: corp dept L1 → corp L2 (req ends; offer → office L3). */
-    CORP_FOR_CORP
+    PLANT_CHAIN,
+    CORP_CHAIN;
+
+    public boolean needsL3() {
+        return this == PLANT_CHAIN;
+    }
 }

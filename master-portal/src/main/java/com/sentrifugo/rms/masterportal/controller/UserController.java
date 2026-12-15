@@ -28,9 +28,11 @@ public class UserController {
     @GetMapping("/all")
     public ResponseEntity<ApiResponse<Page<UserDTO>>> getAll(
             @RequestParam(required = false) String search,
+            @RequestParam(required = false) UUID locationId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return ResponseEntity.ok(ApiResponse.ok(userService.getAll(search, page, size), "Users fetched successfully"));
+        return ResponseEntity.ok(ApiResponse.ok(
+                userService.getAll(search, locationId, page, size), "Users fetched successfully"));
     }
 
     @Operation(summary = "Add a user (generates Employee ID; password required for login)")

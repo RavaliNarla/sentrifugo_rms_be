@@ -44,11 +44,17 @@ public class UserService {
     private final UserLocationService userLocationService;
     private final ApproverRoutingService approverRoutingService;
 
-    public Page<UserDTO> getAll(String search, int page, int size) {
+    public Page<UserDTO> getAll(String search, UUID locationId, int page, int size) {
         Pageable pageable = PageRequest.of(page, size);
-        Page<UserEntity> entities = (search == null || search.isBlank())
-                ? userRepository.findAllByOrderByNameAsc(pageable)
-                : userRepository.search(search.trim(), pageable);
+        boolean hasSearch = search != null && !search.isBlank();
+        Page<UserEntity> entities;
+        if (!hasSearch && locationId == null) {
+            entities = userRepository.findAllByOrderByNameAsc(pageable);
+        } else if (!hasSearch) {
+            entities = userRepository.findByLocationIdOrderByNameAsc(locationId, pageable);
+        } else {
+            entities = userRepository.search(search.trim(), locationId, pageable);
+        }
         return entities.map(this::toDto);
     }
 
@@ -242,6 +248,10 @@ public class UserService {
         }
     }
 
+    /**
+     * Plant_13: multi L1/L2 per location (no department / Generic); L3 Corporate-only (plant req+offer).
+     * No forced replacement — clear freely. Still cannot jump L1↔L2 without clearing to None first.
+     */
     private void applyApproverAccess(
             UUID userId, String desired, UserDTO dto, UUID replacementUserId, boolean required) {
         if (!required && desired == null) {
@@ -251,19 +261,17 @@ public class UserService {
         Optional<RequisitionApproverEntity> currentOpt = requisitionApproverRepository.findByApproverId(userId);
         String current = currentOpt.map(row -> row.getApproverRole().name()).orElse(APPROVER_NONE);
 
-        if (current.equals(target) && !needsSlotRefresh(currentOpt.orElse(null), dto, target)) {
+        if (current.equals(target)) {
             return;
         }
 
         if (!APPROVER_NONE.equals(current) && !APPROVER_NONE.equals(target) && !current.equals(target)) {
             throw new CommonException(
-                    "Clear Approver access to None first (and choose a replacement if required), then assign the other level.");
+                    "Clear Approver access to None first, then assign the other level.");
         }
 
         if (APPROVER_NONE.equals(target)) {
-            if (currentOpt.isPresent()) {
-                transferOrClearSlot(currentOpt.get(), userId, replacementUserId);
-            }
+            currentOpt.ifPresent(requisitionApproverRepository::delete);
             return;
         }
 
@@ -272,12 +280,7 @@ public class UserService {
         ApproverRole role = ApproverRole.valueOf(target);
 
         if (role == ApproverRole.L3) {
-            assignL3(user, dto, currentOpt.orElse(null));
-            return;
-        }
-
-        if (role == ApproverRole.L1 && Boolean.TRUE.equals(dto.getApproverGenericL1())) {
-            assignGenericL1(user, currentOpt.orElse(null));
+            assignL3(user, currentOpt.orElse(null));
             return;
         }
 
@@ -285,108 +288,23 @@ public class UserService {
         LocationEntity loc = locationRepository.findById(workLocationId)
                 .orElseThrow(() -> new CommonException("Work location was not found for this user."));
 
-        if (role == ApproverRole.L1) {
-            UUID deptId = dto.getApproverDepartmentId();
-            String deptName = blankToNull(dto.getApproverDepartmentName());
-            if (deptId == null && (deptName == null || deptName.isBlank())) {
-                throw new CommonException("Department is required for L1 Approver.");
-            }
-            assertUniqueDeptL1(workLocationId, deptId, deptName, userId);
-            if (currentOpt.isPresent()) {
-                transferOrClearSlot(currentOpt.get(), userId, replacementUserId);
-            }
-            requisitionApproverRepository.save(RequisitionApproverEntity.builder()
-                    .approverId(userId)
-                    .approverRole(ApproverRole.L1)
-                    .locationId(loc.getId())
-                    .locationName(loc.getName())
-                    .departmentId(deptId)
-                    .departmentName(deptName)
-                    .isGenericL1(false)
-                    .build());
-            return;
-        }
-
-        // L2 — unique per location
-        assertUniqueL2(workLocationId, userId);
-        if (currentOpt.isPresent()) {
-            transferOrClearSlot(currentOpt.get(), userId, replacementUserId);
-        }
+        currentOpt.ifPresent(requisitionApproverRepository::delete);
         requisitionApproverRepository.save(RequisitionApproverEntity.builder()
                 .approverId(userId)
-                .approverRole(ApproverRole.L2)
+                .approverRole(role)
                 .locationId(loc.getId())
                 .locationName(loc.getName())
+                .departmentId(null)
+                .departmentName(null)
                 .isGenericL1(false)
+                .l3Lane(null)
+                .l3Scope(null)
                 .build());
     }
 
-    private boolean needsSlotRefresh(RequisitionApproverEntity current, UserDTO dto, String target) {
-        if (current == null || APPROVER_NONE.equals(target)) {
-            return false;
-        }
-        if (APPROVER_L1.equals(target)) {
-            boolean wantGeneric = Boolean.TRUE.equals(dto.getApproverGenericL1());
-            if (wantGeneric != Boolean.TRUE.equals(current.getIsGenericL1())) {
-                return true;
-            }
-            if (!wantGeneric) {
-                UUID deptId = dto.getApproverDepartmentId();
-                if (deptId != null && !deptId.equals(current.getDepartmentId())) {
-                    return true;
-                }
-            }
-        }
-        if (APPROVER_L3.equals(target)) {
-            if (dto.getApproverL3Lane() != null
-                    && !dto.getApproverL3Lane().equalsIgnoreCase(current.getL3Lane())) {
-                return true;
-            }
-            if (dto.getApproverL3Scope() != null
-                    && !dto.getApproverL3Scope().equalsIgnoreCase(current.getL3Scope())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private void assignGenericL1(UserEntity user, RequisitionApproverEntity current) {
-        if (!LocationScope.of(user).corporate()) {
-            throw new CommonException("Generic L1 is Corporate-only.");
-        }
-        UUID corporateId = approverRoutingService.resolveCorporateLocationId();
-        if (corporateId == null) {
-            throw new CommonException("Corporate location is not configured.");
-        }
-        LocationEntity loc = locationRepository.findById(corporateId)
-                .orElseThrow(() -> new CommonException("Corporate location was not found."));
-        if (current != null) {
-            requisitionApproverRepository.delete(current);
-        }
-        requisitionApproverRepository.save(RequisitionApproverEntity.builder()
-                .approverId(user.getId())
-                .approverRole(ApproverRole.L1)
-                .locationId(loc.getId())
-                .locationName(loc.getName())
-                .isGenericL1(true)
-                .build());
-    }
-
-    private void assignL3(UserEntity user, UserDTO dto, RequisitionApproverEntity current) {
+    private void assignL3(UserEntity user, RequisitionApproverEntity current) {
         if (!LocationScope.of(user).corporate()) {
             throw new CommonException("L3 Approver must be a Corporate user.");
-        }
-        String lane = dto.getApproverL3Lane() == null ? "" : dto.getApproverL3Lane().trim().toUpperCase(Locale.ROOT);
-        String scope = dto.getApproverL3Scope() == null ? "" : dto.getApproverL3Scope().trim().toUpperCase(Locale.ROOT);
-        if (!ApproverLane.CORPORATE_OFFICE.equals(lane) && !ApproverLane.PLANT.equals(lane)) {
-            throw new CommonException("L3 lane must be Corporate Office or Plant locations.");
-        }
-        if (ApproverLane.CORPORATE_OFFICE.equals(lane)) {
-            scope = ApproverScope.OFFER; // office lane is offer-only
-        } else if (!ApproverScope.REQUISITION.equals(scope)
-                && !ApproverScope.OFFER.equals(scope)
-                && !ApproverScope.BOTH.equals(scope)) {
-            throw new CommonException("L3 scope must be Requisition, Offer, or Both.");
         }
         UUID corporateId = approverRoutingService.resolveCorporateLocationId();
         if (corporateId == null) {
@@ -402,44 +320,12 @@ public class UserService {
                 .approverRole(ApproverRole.L3)
                 .locationId(loc.getId())
                 .locationName(loc.getName())
+                .departmentId(null)
+                .departmentName(null)
                 .isGenericL1(false)
-                .l3Lane(lane)
-                .l3Scope(scope)
+                .l3Lane(ApproverLane.PLANT)
+                .l3Scope(ApproverScope.BOTH)
                 .build());
-    }
-
-    private void assertUniqueDeptL1(UUID locationId, UUID departmentId, String departmentName, UUID forUserId) {
-        for (RequisitionApproverEntity holder :
-                requisitionApproverRepository.findByApproverRoleAndLocationId(ApproverRole.L1, locationId)) {
-            if (Boolean.TRUE.equals(holder.getIsGenericL1())) {
-                continue;
-            }
-            if (holder.getApproverId().equals(forUserId)) {
-                continue;
-            }
-            boolean sameDept = departmentId != null && departmentId.equals(holder.getDepartmentId());
-            if (!sameDept && departmentName != null && holder.getDepartmentName() != null) {
-                sameDept = departmentName.equalsIgnoreCase(holder.getDepartmentName());
-            }
-            if (sameDept) {
-                String name = userRepository.findById(holder.getApproverId())
-                        .map(UserEntity::getName).orElse("another user");
-                throw new CommonException(
-                        "L1 Approver for this location and department is already assigned to " + name + ".");
-            }
-        }
-    }
-
-    private void assertUniqueL2(UUID locationId, UUID forUserId) {
-        for (RequisitionApproverEntity holder :
-                requisitionApproverRepository.findByApproverRoleAndLocationId(ApproverRole.L2, locationId)) {
-            if (!holder.getApproverId().equals(forUserId)) {
-                String name = userRepository.findById(holder.getApproverId())
-                        .map(UserEntity::getName).orElse("another user");
-                String loc = holder.getLocationName() != null ? holder.getLocationName() : "this location";
-                throw new CommonException("L2 Approver for " + loc + " is already assigned to " + name + ".");
-            }
-        }
     }
 
     private UUID resolveWorkLocationId(UUID userId) {
@@ -452,60 +338,9 @@ public class UserService {
         return user.getLocationId();
     }
 
-    private void transferOrClearSlot(RequisitionApproverEntity current, UUID fromUserId, UUID replacementUserId) {
-        boolean unique = isUniqueSlot(current);
-        if (unique) {
-            transferApproverSlot(current, fromUserId, replacementUserId);
-        } else {
-            requisitionApproverRepository.delete(current);
-        }
-    }
-
-    private boolean isUniqueSlot(RequisitionApproverEntity row) {
-        if (row.getApproverRole() == ApproverRole.L2) {
-            return true;
-        }
-        if (row.getApproverRole() == ApproverRole.L1 && !Boolean.TRUE.equals(row.getIsGenericL1())) {
-            return true;
-        }
-        return false; // Generic L1 and L3 are multi
-    }
-
+    /** Plant_13: slots are multi — delete without replacement. */
     private void transferApproverSlot(RequisitionApproverEntity current, UUID fromUserId, UUID replacementUserId) {
-        if (!isUniqueSlot(current)) {
-            requisitionApproverRepository.delete(current);
-            return;
-        }
-        if (replacementUserId == null) {
-            throw new CommonException(
-                    "Select a replacement " + approverRoutingService.labelFor(current)
-                            + " before removing this Approver access.");
-        }
-        if (replacementUserId.equals(fromUserId)) {
-            throw new CommonException("Replacement must be a different user.");
-        }
-        UserEntity replacement = userRepository.findById(replacementUserId)
-                .orElseThrow(() -> new CommonException("Replacement user was not found or is inactive."));
-        if (requisitionApproverRepository.findByApproverId(replacement.getId()).isPresent()) {
-            throw new CommonException(
-                    replacement.getName() + " is already an Approver. Choose someone who is not L1, L2, or L3.");
-        }
-        ApproverRole role = current.getApproverRole();
-        UUID locationId = current.getLocationId();
-        String locationName = current.getLocationName();
-        UUID departmentId = current.getDepartmentId();
-        String departmentName = current.getDepartmentName();
         requisitionApproverRepository.delete(current);
-        requisitionApproverRepository.save(RequisitionApproverEntity.builder()
-                .approverId(replacement.getId())
-                .approverRole(role)
-                .locationId(locationId)
-                .locationName(locationName)
-                .departmentId(departmentId)
-                .departmentName(departmentName)
-                .isGenericL1(false)
-                .build());
-        refreshRoleSummary(replacement.getId());
     }
 
     private void refreshRoleSummary(UUID userId) {

@@ -131,9 +131,8 @@ public class JobRequisitionService {
                 .status(RequisitionStatus.NEW)
                 .build();
         applyMasterSnapshots(entity, departmentId, locationId);
-        ApprovalPath createPath = approverRoutingService.resolvePath(
-                approverRoutingService.isCorporateUser(securityUtils.getCurrentUserId()),
-                locationId, entity.getLocationName());
+        ApprovalPath createPath = approverRoutingService.resolveRequisitionPath(
+                approverRoutingService.isCorporateUser(securityUtils.getCurrentUserId()));
         stampApprovalLocationForPath(entity, createPath);
         entity.setRequisitionCode(generateRequisitionCode(deptCode, locCode));
         JobRequisitionEntity saved = jobRequisitionRepository.save(entity);
@@ -268,8 +267,7 @@ public class JobRequisitionService {
             RequisitionStatus.L3_PENDING, RequisitionStatus.APPROVED, RequisitionStatus.L3_REJECTED);
 
     /**
-     * Requisition Approvals queue. L1/L2 scoped by slot; L3 = plant-lane L3 (req/both).
-     * Generic L1 sees Corporate-stamped (corp→plant) rows; dept L1 sees their location.
+     * Requisition Approvals queue. L1/L2 by approver work location; L3 = Corporate plant-chain.
      */
     public Page<JobRequisitionDTO> searchForApproval(String level, String search, RequisitionStatus status, int page, int size) {
         String lvl = level == null ? "L1" : level.trim().toUpperCase();
@@ -280,8 +278,8 @@ public class JobRequisitionService {
         List<RequisitionStatus> allowedStatuses;
         UUID scopeLoc;
         if ("L3".equals(lvl)) {
-            if (!approverRoutingService.canActAsPlantL3ForRequisition(approver)) {
-                throw new CommonException("Only plant-lane L3 (Requisition or Both) can open the L3 approval queue.");
+            if (!approverRoutingService.canActAsPlantL3(approver)) {
+                throw new CommonException("Only Corporate L3 Approvers can open the L3 approval queue.");
             }
             allowedStatuses = L3_VISIBLE_STATUSES;
             scopeLoc = null;
@@ -296,13 +294,10 @@ public class JobRequisitionService {
                 throw new CommonException("You are not configured as an L1 approver.");
             }
             allowedStatuses = L1_VISIBLE_STATUSES;
-            // Generic L1: corporate approval_location; dept L1: their plant/corp location
             scopeLoc = approver.getLocationId();
         }
 
         PageRequest pageRequest = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdDate"));
-        // Fetch a wider page then keep only rows this approver can (or could) act on —
-        // location-scoped query alone still shows other departments' L1 pending (UAT teammate).
         Page<JobRequisitionEntity> raw = jobRequisitionRepository
                 .searchForApproval(allowedStatuses, status, search, scopeLoc,
                         PageRequest.of(0, Math.max(size * 20, 200), Sort.by(Sort.Direction.DESC, "createdDate")));
@@ -318,15 +313,14 @@ public class JobRequisitionService {
     /** Pending + history: only requisitions this L1/L2/L3 slot is entitled to decide. */
     private boolean isVisibleInApprovalQueue(RequisitionApproverEntity approver, String lvl, JobRequisitionEntity r) {
         ApprovalPath path = resolveApprovalPath(r, r.getCreatedBy());
+        UUID l1l2Loc = approverRoutingService.resolveL1L2LocationId(path, r.getLocationId());
         if ("L3".equals(lvl)) {
-            return path != ApprovalPath.CORP_FOR_CORP
-                    && approverRoutingService.canActAsPlantL3ForRequisition(approver);
+            return path.needsL3() && approverRoutingService.canActAsPlantL3(approver);
         }
         if ("L2".equals(lvl)) {
-            return approverRoutingService.canActAsL2(approver, path, r.getLocationId());
+            return approverRoutingService.canActAsL2(approver, l1l2Loc);
         }
-        return approverRoutingService.canActAsL1(
-                approver, path, r.getLocationId(), r.getDepartmentId(), r.getDepartmentName());
+        return approverRoutingService.canActAsL1(approver, l1l2Loc);
     }
 
     /** @deprecated use {@link #searchForApproval(String, String, RequisitionStatus, int, int)} */
@@ -372,9 +366,10 @@ public class JobRequisitionService {
             }
             ApprovalPath path = resolveApprovalPath(requisition, currentUserId);
             stampApprovalLocationForPath(requisition, path);
-            approverRoutingService.assertCanSubmitRequisition(
-                    path, requisition.getLocationId(), requisition.getLocationName(),
-                    requisition.getDepartmentId(), requisition.getDepartmentName());
+            UUID slotLoc = approverRoutingService.resolveL1L2LocationId(path, requisition.getLocationId());
+            String slotLocName = path == ApprovalPath.CORP_CHAIN
+                    ? "Corporate Office" : requisition.getLocationName();
+            approverRoutingService.assertCanSubmit(path, slotLoc, slotLocName);
             requisition.setStatus(RequisitionStatus.L1_PENDING);
             recordHistory(requisition.getId(), currentUserId, actorName, RequisitionStatus.L1_PENDING.name(), null);
         }
@@ -415,12 +410,13 @@ public class JobRequisitionService {
             ApprovalPath path = resolveApprovalPath(requisition, requisition.getCreatedBy());
             RequisitionStatus before = requisition.getStatus();
 
+            UUID l1l2Loc = approverRoutingService.resolveL1L2LocationId(path, requisition.getLocationId());
             if (before == RequisitionStatus.L3_PENDING) {
-                if (!approverRoutingService.canActAsPlantL3ForRequisition(approver)) {
-                    throw new CommonException("Only plant-lane L3 (Requisition or Both) can decide L3.");
+                if (!approverRoutingService.canActAsPlantL3(approver)) {
+                    throw new CommonException("Only Corporate L3 Approvers can decide L3.");
                 }
-                if (path == ApprovalPath.CORP_FOR_CORP) {
-                    throw new CommonException("Corporate-office requisitions do not use L3.");
+                if (!path.needsL3()) {
+                    throw new CommonException("Corporate-created requisitions do not use L3.");
                 }
                 requisition.setStatus(request.isApprove() ? RequisitionStatus.APPROVED : RequisitionStatus.L3_REJECTED);
                 if (request.isApprove()) {
@@ -430,24 +426,23 @@ public class JobRequisitionService {
                 if (before != RequisitionStatus.L1_PENDING) {
                     throw new CommonException("Requisition '" + requisition.getTitle() + "' is not awaiting L1 approval.");
                 }
-                if (!approverRoutingService.canActAsL1(approver, path,
-                        requisition.getLocationId(), requisition.getDepartmentId(), requisition.getDepartmentName())) {
-                    throw new CommonException("You are not the L1 Approver for this requisition.");
+                if (!approverRoutingService.canActAsL1(approver, l1l2Loc)) {
+                    throw new CommonException("You are not an L1 Approver for this requisition.");
                 }
                 requisition.setStatus(request.isApprove() ? RequisitionStatus.L2_PENDING : RequisitionStatus.L1_REJECTED);
             } else if (approver.getApproverRole() == ApproverRole.L2) {
                 if (before != RequisitionStatus.L2_PENDING) {
                     throw new CommonException("Requisition '" + requisition.getTitle() + "' is not awaiting L2 approval.");
                 }
-                if (!approverRoutingService.canActAsL2(approver, path, requisition.getLocationId())) {
-                    throw new CommonException("You are not the L2 Approver for this requisition.");
+                if (!approverRoutingService.canActAsL2(approver, l1l2Loc)) {
+                    throw new CommonException("You are not an L2 Approver for this requisition.");
                 }
                 if (request.isApprove()) {
-                    if (path == ApprovalPath.CORP_FOR_CORP) {
+                    if (path.needsL3()) {
+                        requisition.setStatus(RequisitionStatus.L3_PENDING);
+                    } else {
                         requisition.setStatus(RequisitionStatus.APPROVED);
                         activatePositions(requisition.getId());
-                    } else {
-                        requisition.setStatus(RequisitionStatus.L3_PENDING);
                     }
                 } else {
                     requisition.setStatus(RequisitionStatus.L2_REJECTED);
@@ -481,7 +476,7 @@ public class JobRequisitionService {
                         "Requisition approved at L2 — awaiting L3: " + code + ".",
                         currentUserId);
             } else if (st == RequisitionStatus.APPROVED) {
-                String level = path == ApprovalPath.CORP_FOR_CORP ? "L2" : "L3";
+                String level = path.needsL3() ? "L3" : "L2";
                 notifyUsersAboutDecision(null, null, owners, level, true, "The requisition is now approved.", details);
                 notificationService.notifyAdminsAndRecruitersInApp(
                         NotificationService.TYPE_REQUISITION_APPROVED,
@@ -515,9 +510,8 @@ public class JobRequisitionService {
 
     private ApprovalPath resolveApprovalPath(JobRequisitionEntity requisition, UUID actorHint) {
         UUID actor = requisition.getCreatedBy() != null ? requisition.getCreatedBy() : actorHint;
-        boolean creatorCorporate = approverRoutingService.isCorporateUser(actor);
-        return approverRoutingService.resolvePath(
-                creatorCorporate, requisition.getLocationId(), requisition.getLocationName());
+        return approverRoutingService.resolveRequisitionPath(
+                approverRoutingService.isCorporateUser(actor));
     }
 
     private UUID resolveApprovalLocationId(JobRequisitionEntity requisition) {
@@ -528,11 +522,11 @@ public class JobRequisitionService {
     }
 
     /**
-     * Stamp approval_location for queue scoping:
-     * plant-created → job location; corp→plant / corp→corp → Corporate Office.
+     * Stamp approval_location for L1/L2 queue scoping:
+     * plant-created → job location; Corporate-created → Corporate Office.
      */
     private void stampApprovalLocationForPath(JobRequisitionEntity requisition, ApprovalPath path) {
-        if (path == ApprovalPath.PLANT_CREATED) {
+        if (path == ApprovalPath.PLANT_CHAIN) {
             requisition.setApprovalLocationId(requisition.getLocationId());
             return;
         }
@@ -546,9 +540,8 @@ public class JobRequisitionService {
     private void notifyL1Approvers(ApprovalPath path, JobRequisitionEntity req,
                                    RmsEmailTemplates.HiringDetails details) {
         try {
-            List<RequisitionApproverEntity> approvers = approverRoutingService.findL1Approvers(
-                    path, req.getLocationId(), req.getDepartmentId(), req.getDepartmentName());
-            for (RequisitionApproverEntity approver : approvers) {
+            UUID loc = approverRoutingService.resolveL1L2LocationId(path, req.getLocationId());
+            for (RequisitionApproverEntity approver : approverRoutingService.findL1Approvers(loc)) {
                 userRepository.findById(approver.getApproverId()).ifPresent(u -> {
                     if (u.getEmail() != null) {
                         emailTemplates.sendAsync(u.getEmail(),
@@ -565,7 +558,8 @@ public class JobRequisitionService {
                                    Collection<UUID> owners, RmsEmailTemplates.HiringDetails details) {
         try {
             Set<String> sentEmails = new HashSet<>();
-            for (RequisitionApproverEntity approver : approverRoutingService.findL2Approvers(path, req.getLocationId())) {
+            UUID loc = approverRoutingService.resolveL1L2LocationId(path, req.getLocationId());
+            for (RequisitionApproverEntity approver : approverRoutingService.findL2Approvers(loc)) {
                 userRepository.findById(approver.getApproverId()).ifPresent(u -> {
                     if (u.getEmail() != null && sentEmails.add(u.getEmail().trim().toLowerCase())) {
                         emailTemplates.sendAsync(u.getEmail(), emailTemplates.approvalDecisionNotice(
@@ -592,7 +586,7 @@ public class JobRequisitionService {
     private void notifyPlantL3Approvers(Collection<UUID> owners, RmsEmailTemplates.HiringDetails details) {
         try {
             Set<String> sentEmails = new HashSet<>();
-            for (RequisitionApproverEntity approver : approverRoutingService.findPlantLaneL3ForRequisition()) {
+            for (RequisitionApproverEntity approver : approverRoutingService.findPlantL3()) {
                 userRepository.findById(approver.getApproverId()).ifPresent(u -> {
                     if (u.getEmail() != null && sentEmails.add(u.getEmail().trim().toLowerCase())) {
                         emailTemplates.sendAsync(u.getEmail(), emailTemplates.approvalDecisionNotice(

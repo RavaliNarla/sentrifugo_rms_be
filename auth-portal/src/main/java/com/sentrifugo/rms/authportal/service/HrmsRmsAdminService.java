@@ -196,10 +196,10 @@ public class HrmsRmsAdminService {
 
     private static String labelFor(RequisitionApproverEntity row) {
         ApproverRole role = row.getApproverRole();
-        String level = role == null ? "Approver" : role.name();
-        if (role == ApproverRole.L1 && Boolean.TRUE.equals(row.getIsGenericL1())) {
-            return "Generic L1 Approver";
+        if (role == ApproverRole.L3) {
+            return "L3 Approver (plant requisitions and offers)";
         }
+        String level = role == null ? "Approver" : role.name();
         String loc = row.getLocationName();
         if (loc == null || loc.isBlank()) {
             return level + " Approver in Recruitment";

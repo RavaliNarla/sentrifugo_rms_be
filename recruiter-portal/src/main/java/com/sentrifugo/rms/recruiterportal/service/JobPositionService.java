@@ -66,7 +66,7 @@ public class JobPositionService {
 
         applyRequisitionScope(requisition, dto);
         applyPlantLocationScope(dto);
-        validateMandatoryFields(dto);
+        validateMandatoryFields(dto, jdDoc, null);
 
         if (jobPositionRepository.existsByRequisitionIdAndDepartmentIdAndLocationIdAndPositionTitleId(
                 dto.getRequisitionId(), dto.getDepartmentId(), dto.getLocationId(), dto.getPositionTitleId())) {
@@ -94,7 +94,7 @@ public class JobPositionService {
         userLocationService.assertCanAccessLocation(securityUtils.getCurrentUser(), entity.getLocationId());
         applyRequisitionScope(requisition, dto);
         applyPlantLocationScope(dto);
-        validateMandatoryFields(dto);
+        validateMandatoryFields(dto, jdDoc, entity.getJdDocUrl());
 
         if (!entity.getDepartmentId().equals(dto.getDepartmentId())
                 || !entity.getLocationId().equals(dto.getLocationId())
@@ -221,22 +221,34 @@ public class JobPositionService {
         return scope.corporate() || scope.canAccessLocation(entity.getLocationId());
     }
 
-    private void validateMandatoryFields(JobPositionDTO dto) {
-        if (dto.getDepartmentId() == null || dto.getLocationId() == null || dto.getPositionTitleId() == null
-                || dto.getJobDescription() == null || dto.getJobDescription().isBlank()) {
-            throw new CommonException("Department, Location, Position Title and Job Description are required.");
+    private void validateMandatoryFields(JobPositionDTO dto, MultipartFile jdDoc, String existingJdUrl) {
+        if (dto.getDepartmentId() == null || dto.getLocationId() == null || dto.getPositionTitleId() == null) {
+            throw new CommonException("Department, Location and Position Title are required.");
+        }
+        boolean hasRoles = dto.getJobDescription() != null && !dto.getJobDescription().isBlank();
+        boolean uploadingJd = jdDoc != null && !jdDoc.isEmpty();
+        boolean keepingJd = existingJdUrl != null && !existingJdUrl.isBlank()
+                && !Boolean.TRUE.equals(dto.getClearJdDoc());
+        if (!hasRoles && !uploadingJd && !keepingJd) {
+            throw new CommonException("Provide Roles & Responsibilities and/or a Job Description (JD) document.");
         }
         validateQualificationGroups(dto);
-        // Experience min/max optional (Plant_07); empty or 0–99 (1–2 digits); when both set, max >= min.
+        // Min + max experience both mandatory (follow-up after Plant_07).
         Integer minExp = dto.getMinExperienceYears() != null ? dto.getMinExperienceYears() : dto.getExperienceYears();
         Integer maxExp = dto.getMaxExperienceYears();
-        if (minExp != null && (minExp < 0 || minExp > 99)) {
-            throw new CommonException("Minimum experience must be between 0 and 99, or blank.");
+        if (minExp == null) {
+            throw new CommonException("Minimum experience (years) is required.");
         }
-        if (maxExp != null && (maxExp < 0 || maxExp > 99)) {
-            throw new CommonException("Maximum experience must be between 0 and 99, or blank.");
+        if (maxExp == null) {
+            throw new CommonException("Maximum experience (years) is required.");
         }
-        if (minExp != null && maxExp != null && maxExp < minExp) {
+        if (minExp < 0 || minExp > 99) {
+            throw new CommonException("Minimum experience must be between 0 and 99.");
+        }
+        if (maxExp < 0 || maxExp > 99) {
+            throw new CommonException("Maximum experience must be between 0 and 99.");
+        }
+        if (maxExp < minExp) {
             throw new CommonException("Maximum experience cannot be less than minimum experience.");
         }
         // CTC optional (Plant_18); when both set, max must be >= min.

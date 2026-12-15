@@ -37,7 +37,7 @@ public class SchemaConstraintFixer implements CommandLineRunner {
                     ALTER TABLE recruitment.candidates ADD CONSTRAINT candidates_status_check CHECK (
                       status::text = ANY (ARRAY[
                         'RESUME_PENDING','DRAFT','ADDED','SHORTLISTED','REJECTED','ON_HOLD','INVITE_SENT','SCHEDULED','DECLINED',
-                        'QUALIFIED','DISQUALIFIED','COMPENSATION_PENDING','COMPENSATION_SUBMITTED','MOVED_TO_OFFER'
+                        'QUALIFIED','DISQUALIFIED','SENT_TO_ONBOARDING','COMPENSATION_PENDING','COMPENSATION_SUBMITTED','MOVED_TO_OFFER'
                       ]::text[])
                     )
                     """);
@@ -259,6 +259,26 @@ public class SchemaConstraintFixer implements CommandLineRunner {
             log.info("Ensured hr.requisition_approvers location columns");
         } catch (Exception e) {
             log.warn("Could not ensure approver location columns: {}", e.getMessage());
+        }
+
+        // Plant_13 (also run from master fixer): keep recruiter portal self-sufficient on shared DB
+        try {
+            jdbcTemplate.update("""
+                    UPDATE hr.requisition_approvers
+                       SET department_id = NULL, department_name = NULL
+                     WHERE department_id IS NOT NULL OR department_name IS NOT NULL
+                    """);
+            jdbcTemplate.update("UPDATE hr.requisition_approvers SET is_generic_l1 = false WHERE is_generic_l1 = true");
+            jdbcTemplate.update("""
+                    UPDATE hr.requisition_approvers
+                       SET l3_lane = 'PLANT', l3_scope = 'BOTH'
+                     WHERE approver_role = 'L3'
+                       AND (l3_lane IS DISTINCT FROM 'PLANT' OR l3_scope IS DISTINCT FROM 'BOTH'
+                            OR l3_lane IS NULL OR l3_scope IS NULL)
+                    """);
+            log.info("Plant_13 approver slot normalize (recruiter fixer)");
+        } catch (Exception e) {
+            log.warn("Plant_13 approver normalize skipped: {}", e.getMessage());
         }
 
         try {

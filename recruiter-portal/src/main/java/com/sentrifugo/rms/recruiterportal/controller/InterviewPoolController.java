@@ -89,4 +89,15 @@ public class InterviewPoolController {
         interviewPoolService.submitScores(requests);
         return ResponseEntity.ok(ApiResponse.ok("Scores submitted successfully"));
     }
+
+    @Operation(summary = "Send QUALIFIED interview-pool candidate(s) to HRMS onboarding (joining date = today). Requires X-Hrms-Authorization.")
+    @PostMapping("/send-to-onboarding")
+    public ResponseEntity<ApiResponse<Integer>> sendToOnboarding(
+            @RequestBody List<UUID> candidateIds,
+            @RequestHeader(value = "X-Hrms-Authorization", required = false) String hrmsAuthorization) {
+        int sent = interviewPoolService.sendToOnboarding(candidateIds, hrmsAuthorization);
+        return ResponseEntity.ok(ApiResponse.ok(sent,
+                sent == 1 ? "Candidate sent to onboarding successfully"
+                        : sent + " candidates sent to onboarding successfully"));
+    }
 }

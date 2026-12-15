@@ -113,7 +113,7 @@ public class JobRequisitionController {
                 jobRequisitionService.searchForApproval("L2", search, statusEnum, page, size), "L2 requisitions fetched successfully"));
     }
 
-    @Operation(summary = "L3 approval queue — Corporate L1 for plant requisitions (UAT_34)")
+    @Operation(summary = "L3 approval queue — Corporate L3 for plant-created requisitions (Plant_13)")
     @GetMapping("/l3-requisitions")
     public ResponseEntity<ApiResponse<Page<JobRequisitionDTO>>> getForL3(
             @RequestParam(required = false) String search,

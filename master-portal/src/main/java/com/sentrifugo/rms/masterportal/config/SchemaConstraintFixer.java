@@ -46,7 +46,7 @@ public class SchemaConstraintFixer implements CommandLineRunner {
                     ALTER TABLE recruitment.candidates ADD CONSTRAINT candidates_status_check CHECK (
                       status::text = ANY (ARRAY[
                         'RESUME_PENDING','DRAFT','ADDED','SHORTLISTED','REJECTED','ON_HOLD','INVITE_SENT','SCHEDULED','DECLINED',
-                        'QUALIFIED','DISQUALIFIED','COMPENSATION_PENDING','COMPENSATION_SUBMITTED','MOVED_TO_OFFER'
+                        'QUALIFIED','DISQUALIFIED','SENT_TO_ONBOARDING','COMPENSATION_PENDING','COMPENSATION_SUBMITTED','MOVED_TO_OFFER'
                       ]::text[])
                     )
                     """);
@@ -84,8 +84,69 @@ public class SchemaConstraintFixer implements CommandLineRunner {
         ensureApproverLocationColumns();
         ensureApproverRemakeColumns();
         ensureApproverRoleCheck();
+        plant13ApproverBackfill();
         ensureInterviewLocationColumns();
         ensureRequisitionStatusCheck();
+    }
+
+    /**
+     * Plant_13: multi L1/L2, no department/Generic; all L3 → plant BOTH.
+     * Also re-stamp requisition approval_location for Corporate creators.
+     */
+    private void plant13ApproverBackfill() {
+        try {
+            int clearedDept = jdbcTemplate.update("""
+                    UPDATE hr.requisition_approvers
+                       SET department_id = NULL,
+                           department_name = NULL
+                     WHERE department_id IS NOT NULL OR department_name IS NOT NULL
+                    """);
+            int clearedGeneric = jdbcTemplate.update("""
+                    UPDATE hr.requisition_approvers
+                       SET is_generic_l1 = false
+                     WHERE is_generic_l1 = true
+                    """);
+            int l3Norm = jdbcTemplate.update("""
+                    UPDATE hr.requisition_approvers
+                       SET l3_lane = 'PLANT',
+                           l3_scope = 'BOTH'
+                     WHERE approver_role = 'L3'
+                       AND (l3_lane IS DISTINCT FROM 'PLANT' OR l3_scope IS DISTINCT FROM 'BOTH'
+                            OR l3_lane IS NULL OR l3_scope IS NULL)
+                    """);
+            // Corporate-created requisitions: approval_location → Corporate Office
+            int stamped = jdbcTemplate.update("""
+                    UPDATE recruitment.job_requisitions r
+                       SET approval_location_id = corp.id
+                      FROM hr.users u,
+                           LATERAL (
+                             SELECT id FROM common.locations
+                              WHERE upper(coalesce(name,'')) LIKE '%CORPORATE%'
+                                 OR upper(coalesce(code,'')) = 'CRP'
+                              ORDER BY name
+                              LIMIT 1
+                           ) corp
+                     WHERE r.created_by = u.id
+                       AND (upper(coalesce(u.location_name,'')) LIKE '%CORPORATE%'
+                            OR upper(coalesce(u.location_hrms_id,'')) LIKE '%CRP%')
+                       AND (r.approval_location_id IS DISTINCT FROM corp.id)
+                    """);
+            // Plant-created: approval_location → header location when missing/mismatched
+            int plantStamp = jdbcTemplate.update("""
+                    UPDATE recruitment.job_requisitions r
+                       SET approval_location_id = r.location_id
+                      FROM hr.users u
+                     WHERE r.created_by = u.id
+                       AND NOT (upper(coalesce(u.location_name,'')) LIKE '%CORPORATE%'
+                            OR upper(coalesce(u.location_hrms_id,'')) LIKE '%CRP%')
+                       AND r.location_id IS NOT NULL
+                       AND (r.approval_location_id IS DISTINCT FROM r.location_id)
+                    """);
+            log.info("Plant_13 approver backfill: clearedDept={} clearedGeneric={} l3Norm={} corpStamp={} plantStamp={}",
+                    clearedDept, clearedGeneric, l3Norm, stamped, plantStamp);
+        } catch (Exception e) {
+            log.warn("Plant_13 approver backfill skipped: {}", e.getMessage());
+        }
     }
 
     /** Privilege remake: L3 is a first-class approver_role (legacy check was L1/L2 only). */

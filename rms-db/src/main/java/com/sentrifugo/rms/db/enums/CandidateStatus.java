@@ -17,6 +17,8 @@ public enum CandidateStatus {
     DECLINED,
     QUALIFIED,
     DISQUALIFIED,
+    /** Interview Pool: pushed to HRMS onboarding (pre-compensation). */
+    SENT_TO_ONBOARDING,
     COMPENSATION_PENDING,
     /** Compensation details saved; eligible to move to Offer Pool. */
     COMPENSATION_SUBMITTED,

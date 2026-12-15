@@ -33,8 +33,9 @@ public class CompensationService {
     public void moveToCompensation(List<UUID> candidateIds) {
         List<CandidateEntity> candidates = candidateRepository.findByIdIn(candidateIds);
         for (CandidateEntity candidate : candidates) {
-            if (candidate.getStatus() != CandidateStatus.QUALIFIED) {
-                throw new CommonException("Candidate '" + candidate.getName() + "' must be QUALIFIED to move to Compensation Management.");
+            if (candidate.getStatus() != CandidateStatus.SENT_TO_ONBOARDING) {
+                throw new CommonException("Candidate '" + candidate.getName()
+                        + "' must be SENT TO ONBOARDING before moving to Compensation Management.");
             }
             candidate.setStatus(CandidateStatus.COMPENSATION_PENDING);
         }

@@ -108,4 +108,8 @@ public class CandidateEntity extends BaseEntity<UUID> {
     /** The final negotiated CTC - this is what flows into the offer letter. */
     @Column(name = "agreed_ctc", precision = 12, scale = 2)
     private BigDecimal agreedCtc;
+
+    /** HRMS onboarding id after Interview Pool "Send to Onboarding" (P_19). */
+    @Column(name = "hrms_onboarding_id")
+    private String hrmsOnboardingId;
 }
