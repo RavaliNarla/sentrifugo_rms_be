@@ -188,6 +188,21 @@ public class ScheduleInterviewRequest {
         @NotNull(message = "Slot end time is required")
         private LocalTime endTime;
 
+        /** Plant_10: ONLINE, OFFLINE, or ANY (defaults ONLINE when omitted). */
+        private String interviewMode;
+
+        /** Join URL for ONLINE/ANY; backend fills a placeholder when blank. Not used for OFFLINE. */
+        private String meetingLink;
+
+        /** @deprecated Plant_10 follow-up: unused — interview location name is enough. */
+        private String venueAddress;
+
+        /** @deprecated Plant_10 follow-up: unused. */
+        private LocalTime reportingTime;
+
+        /** @deprecated Plant_10 follow-up: unused. */
+        private String offlineDetails;
+
         public UUID getCandidateId() {
             return candidateId;
         }
@@ -210,6 +225,46 @@ public class ScheduleInterviewRequest {
 
         public void setEndTime(LocalTime endTime) {
             this.endTime = endTime;
+        }
+
+        public String getInterviewMode() {
+            return interviewMode;
+        }
+
+        public void setInterviewMode(String interviewMode) {
+            this.interviewMode = interviewMode;
+        }
+
+        public String getMeetingLink() {
+            return meetingLink;
+        }
+
+        public void setMeetingLink(String meetingLink) {
+            this.meetingLink = meetingLink;
+        }
+
+        public String getVenueAddress() {
+            return venueAddress;
+        }
+
+        public void setVenueAddress(String venueAddress) {
+            this.venueAddress = venueAddress;
+        }
+
+        public LocalTime getReportingTime() {
+            return reportingTime;
+        }
+
+        public void setReportingTime(LocalTime reportingTime) {
+            this.reportingTime = reportingTime;
+        }
+
+        public String getOfflineDetails() {
+            return offlineDetails;
+        }
+
+        public void setOfflineDetails(String offlineDetails) {
+            this.offlineDetails = offlineDetails;
         }
     }
 }

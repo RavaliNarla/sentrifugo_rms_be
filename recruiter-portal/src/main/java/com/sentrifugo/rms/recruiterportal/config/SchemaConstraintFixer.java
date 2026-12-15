@@ -123,6 +123,28 @@ public class SchemaConstraintFixer implements CommandLineRunner {
 
         try {
             jdbcTemplate.execute("""
+                    ALTER TABLE recruitment.interview_schedule
+                      ADD COLUMN IF NOT EXISTS interview_mode varchar(16),
+                      ADD COLUMN IF NOT EXISTS meeting_link varchar(1024),
+                      ADD COLUMN IF NOT EXISTS venue_address varchar(1000),
+                      ADD COLUMN IF NOT EXISTS reporting_time time,
+                      ADD COLUMN IF NOT EXISTS offline_details varchar(2000)
+                    """);
+            // Plant_10: backfill every schedule to ONLINE (default virtual).
+            jdbcTemplate.execute("""
+                    UPDATE recruitment.interview_schedule
+                       SET interview_mode = 'ONLINE'
+                     WHERE interview_mode IS NULL
+                        OR btrim(interview_mode) = ''
+                        OR upper(btrim(interview_mode)) NOT IN ('ONLINE', 'OFFLINE', 'ANY')
+                    """);
+            log.info("Ensured recruitment.interview_schedule Plant_10 mode columns");
+        } catch (Exception e) {
+            log.warn("Could not ensure interview_schedule mode columns: {}", e.getMessage());
+        }
+
+        try {
+            jdbcTemplate.execute("""
                     CREATE TABLE IF NOT EXISTS recruitment.interview_round_meta (
                       id uuid PRIMARY KEY,
                       candidate_id uuid NOT NULL,

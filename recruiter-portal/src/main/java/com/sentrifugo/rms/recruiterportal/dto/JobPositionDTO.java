@@ -6,7 +6,10 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Data
@@ -34,18 +37,27 @@ public class JobPositionDTO {
     /** Manually-entered on the position itself - distinct from the Position Master's own copy (see Section 6 of the requirements doc). */
     private String rolesResponsibilities;
 
-    private UUID educationQualificationId;
-    private String educationQualificationName;
+    /**
+     * Plant_01 / Plant_08: alternative qualification groups (OR).
+     * Each education row has optional multi-select specializations + certifications.
+     */
+    @Builder.Default
+    private List<QualificationGroupDTO> qualificationGroups = new ArrayList<>();
 
-    /** Optional - see SpecializationDTO. Only meaningful when educationQualificationId is set. */
-    private UUID specializationId;
-    private String specializationName;
-
+    /** @deprecated Prefer minExperienceYears / maxExperienceYears (Plant_07). Still populated from min for legacy clients. */
     private Integer experienceYears;
 
-    /** Optional, non-mandatory per the requirements doc - single-select from the Certification master. */
-    private UUID certificationId;
-    private String certificationName;
+    /** Optional minimum years of experience (Plant_07). */
+    private Integer minExperienceYears;
+
+    /** Optional maximum years of experience (Plant_07). */
+    private Integer maxExperienceYears;
+
+    /** Optional budget floor in INR (Plant_18). */
+    private BigDecimal minCtc;
+
+    /** Optional budget ceiling in INR (Plant_18). */
+    private BigDecimal maxCtc;
 
     private Boolean medicalFitnessRequired;
 
@@ -54,7 +66,13 @@ public class JobPositionDTO {
 
     private String employmentType;
 
+    /** NEW_POSITION or REPLACEMENT (Plant_02). Mandatory on create/update. */
+    private String hiringType;
+
     private Integer vacancies;
+
+    /** Optional Job Description document path (Plant_03). */
+    private String jdDocUrl;
 
     private String approvalDocUrl;
 
@@ -67,4 +85,10 @@ public class JobPositionDTO {
     private LocalDate approvedOn;
 
     private String status;
+
+    /** When true on update/create, clears the stored approval document (no new file). */
+    private Boolean clearApprovalDoc;
+
+    /** When true on update/create, clears the stored JD document (no new file). */
+    private Boolean clearJdDoc;
 }

@@ -153,9 +153,25 @@ public class SchemaConstraintFixer implements CommandLineRunner {
                       ADD COLUMN IF NOT EXISTS interview_location_id uuid,
                       ADD COLUMN IF NOT EXISTS interview_location_name varchar(255)
                     """);
-            log.info("Ensured interview_schedule interview_location columns");
+            jdbcTemplate.execute("""
+                    ALTER TABLE recruitment.interview_schedule
+                      ADD COLUMN IF NOT EXISTS interview_mode varchar(16),
+                      ADD COLUMN IF NOT EXISTS meeting_link varchar(1024),
+                      ADD COLUMN IF NOT EXISTS venue_address varchar(1000),
+                      ADD COLUMN IF NOT EXISTS reporting_time time,
+                      ADD COLUMN IF NOT EXISTS offline_details varchar(2000)
+                    """);
+            // Plant_10: backfill blank/invalid modes to ONLINE (default virtual).
+            jdbcTemplate.execute("""
+                    UPDATE recruitment.interview_schedule
+                       SET interview_mode = 'ONLINE'
+                     WHERE interview_mode IS NULL
+                        OR btrim(interview_mode) = ''
+                        OR upper(btrim(interview_mode)) NOT IN ('ONLINE', 'OFFLINE', 'ANY')
+                    """);
+            log.info("Ensured interview_schedule interview_location + Plant_10 mode columns");
         } catch (Exception e) {
-            log.warn("Could not ensure interview_location columns: {}", e.getMessage());
+            log.warn("Could not ensure interview_location/mode columns: {}", e.getMessage());
         }
     }
 
@@ -259,7 +275,65 @@ public class SchemaConstraintFixer implements CommandLineRunner {
                       ADD COLUMN IF NOT EXISTS location_hrms_id varchar(64),
                       ADD COLUMN IF NOT EXISTS location_name varchar(255),
                       ADD COLUMN IF NOT EXISTS position_title_hrms_id varchar(64),
-                      ADD COLUMN IF NOT EXISTS position_title_name varchar(255)
+                      ADD COLUMN IF NOT EXISTS position_title_name varchar(255),
+                      ADD COLUMN IF NOT EXISTS hiring_type varchar(32),
+                      ADD COLUMN IF NOT EXISTS jd_doc_url varchar(512),
+                      ADD COLUMN IF NOT EXISTS min_experience_years integer,
+                      ADD COLUMN IF NOT EXISTS max_experience_years integer,
+                      ADD COLUMN IF NOT EXISTS min_ctc numeric(12,2),
+                      ADD COLUMN IF NOT EXISTS max_ctc numeric(12,2)
+                    """);
+            jdbcTemplate.execute("""
+                    UPDATE recruitment.job_positions
+                       SET min_experience_years = experience_years
+                     WHERE min_experience_years IS NULL
+                       AND experience_years IS NOT NULL
+                    """);
+            jdbcTemplate.execute("""
+                    UPDATE recruitment.job_positions
+                       SET hiring_type = 'NEW_POSITION'
+                     WHERE hiring_type IS NULL OR btrim(hiring_type) = ''
+                    """);
+            jdbcTemplate.execute("""
+                    ALTER TABLE recruitment.job_positions
+                      ADD COLUMN IF NOT EXISTS qualification_groups text
+                    """);
+            // Plant_01/08: one-time — while legacy edu/spec/cert columns exist, force every
+            // position to one group / 10th / SSC, then drop those columns. Later startups
+            // only fill blank qualification_groups (never overwrite edited JSON).
+            final String tenthGroupsJson =
+                    "[{\"educations\":[{\"educationQualificationId\":\"29a6ca74-9afc-4ff3-a0df-30df09d3bcc9\",\"specializationIds\":[],\"certificationIds\":[]}]}]";
+            Boolean hasLegacyEdu = jdbcTemplate.queryForObject("""
+                    SELECT EXISTS (
+                      SELECT 1 FROM information_schema.columns
+                       WHERE table_schema = 'recruitment'
+                         AND table_name = 'job_positions'
+                         AND column_name = 'education_qualification_id'
+                    )
+                    """, Boolean.class);
+            if (Boolean.TRUE.equals(hasLegacyEdu)) {
+                jdbcTemplate.update(
+                        "UPDATE recruitment.job_positions SET qualification_groups = ?",
+                        tenthGroupsJson);
+                jdbcTemplate.execute("""
+                        ALTER TABLE recruitment.job_positions
+                          DROP COLUMN IF EXISTS education_qualification_id,
+                          DROP COLUMN IF EXISTS specialization_id,
+                          DROP COLUMN IF EXISTS certification_id
+                        """);
+            }
+            jdbcTemplate.update("""
+                    UPDATE recruitment.job_positions
+                       SET qualification_groups = ?
+                     WHERE qualification_groups IS NULL
+                        OR btrim(qualification_groups) = ''
+                        OR btrim(qualification_groups) = 'null'
+                        OR btrim(qualification_groups) = '[]'
+                    """, tenthGroupsJson);
+            jdbcTemplate.execute("""
+                    ALTER TABLE common.position_titles
+                      ADD COLUMN IF NOT EXISTS jd_doc_url varchar(512),
+                      ADD COLUMN IF NOT EXISTS maximum_experience_years integer
                     """);
             log.info("Ensured HRMS master sync columns and relaxed position_titles uniqueness");
         } catch (Exception e) {

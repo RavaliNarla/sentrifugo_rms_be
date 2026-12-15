@@ -51,27 +51,46 @@ public class AzureBlobFileStorageService implements FileStorageService {
         }
     }
 
+    private static final String SHARED_PREFIX = "shared";
+
     private String blobKey(String relativePath) {
-        String prefix = pathPrefix == null ? "" : pathPrefix.replaceAll("^/+|/+$", "");
         String rel = relativePath.replaceAll("^/+", "");
+        // Cross-portal JD (and similar) keys already include the shared/ root — do not re-prefix.
+        if (rel.startsWith(SHARED_PREFIX + "/")) {
+            return rel;
+        }
+        String prefix = pathPrefix == null ? "" : pathPrefix.replaceAll("^/+|/+$", "");
         return prefix.isBlank() ? rel : prefix + "/" + rel;
     }
 
     @Override
     public String store(MultipartFile file, String subFolder) {
         try {
-            String extension = "";
-            String original = file.getOriginalFilename();
-            if (original != null && original.contains(".")) {
-                extension = original.substring(original.lastIndexOf('.'));
-            }
-            String storedName = UUID.randomUUID() + extension;
-            String relative = subFolder + "/" + storedName;
+            String relative = buildRelative(subFolder, file.getOriginalFilename());
             upload(blobKey(relative), file.getInputStream(), file.getSize());
             return relative;
         } catch (IOException e) {
             throw new CommonException("Failed to store file in blob: " + e.getMessage());
         }
+    }
+
+    @Override
+    public String storeShared(MultipartFile file, String subFolder) {
+        try {
+            String relative = SHARED_PREFIX + "/" + buildRelative(subFolder, file.getOriginalFilename());
+            upload(blobKey(relative), file.getInputStream(), file.getSize());
+            return relative;
+        } catch (IOException e) {
+            throw new CommonException("Failed to store shared file in blob: " + e.getMessage());
+        }
+    }
+
+    private static String buildRelative(String subFolder, String originalFilename) {
+        String extension = "";
+        if (originalFilename != null && originalFilename.contains(".")) {
+            extension = originalFilename.substring(originalFilename.lastIndexOf('.'));
+        }
+        return subFolder + "/" + UUID.randomUUID() + extension;
     }
 
     @Override

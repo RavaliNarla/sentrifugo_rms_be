@@ -15,7 +15,7 @@ import java.util.UUID;
 
 /**
  * Position / designation master. HRMS designations sync here without a department link;
- * {@code departmentId}, {@code jobDescription}, and {@code minimumExperienceYears} are RMS-only.
+ * {@code departmentId}, {@code jobDescription}, experience defaults, and JD doc are RMS-only.
  */
 @Entity
 @Table(name = "position_titles", schema = "common")
@@ -43,7 +43,15 @@ public class PositionTitleEntity extends BaseEntity<UUID> {
     @Column(name = "job_description", columnDefinition = "TEXT")
     private String jobDescription;
 
+    /** RMS-only optional JD document default (Plant_03); shared blob path. */
+    @Column(name = "jd_doc_url")
+    private String jdDocUrl;
+
     /** RMS-only minimum experience default (null = None). */
     @Column(name = "minimum_experience_years")
     private Integer minimumExperienceYears;
+
+    /** RMS-only maximum experience default (null = None); Apply Defaults → Add Position max. */
+    @Column(name = "maximum_experience_years")
+    private Integer maximumExperienceYears;
 }

@@ -1,7 +1,10 @@
 package com.sentrifugo.rms.db.entity;
 
+import com.sentrifugo.rms.db.enums.InterviewMode;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -79,4 +82,26 @@ public class InterviewScheduleEntity extends BaseEntity<UUID> {
 
     @Column(name = "interview_location_name", length = 255)
     private String interviewLocationName;
+
+    /** Plant_10: ONLINE (virtual) or OFFLINE (in-person). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "interview_mode", length = 16)
+    @Builder.Default
+    private InterviewMode interviewMode = InterviewMode.ONLINE;
+
+    /** Join URL for ONLINE interviews (placeholder until real Teams generation). */
+    @Column(name = "meeting_link", length = 1024)
+    private String meetingLink;
+
+    /** OFFLINE: venue / address text. */
+    @Column(name = "venue_address", length = 1000)
+    private String venueAddress;
+
+    /** OFFLINE: when the candidate should report. */
+    @Column(name = "reporting_time")
+    private LocalTime reportingTime;
+
+    /** OFFLINE: extra instructions (gate pass, contact, etc.). */
+    @Column(name = "offline_details", length = 2000)
+    private String offlineDetails;
 }

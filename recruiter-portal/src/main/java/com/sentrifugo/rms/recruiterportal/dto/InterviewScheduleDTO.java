@@ -31,6 +31,14 @@ public class InterviewScheduleDTO {
     private Integer round;
     private String roundName;
 
+    /** Plant_10: ONLINE, OFFLINE, or ANY. */
+    private String interviewMode;
+    private String meetingLink;
+    private String venueAddress;
+    private java.time.LocalTime reportingTime;
+    private String offlineDetails;
+    private String interviewLocationName;
+
     /** The current interviewer's own previously-saved score/rationale/decision, if any (SCL_29). */
     private BigDecimal myScore;
     private String myRationale;

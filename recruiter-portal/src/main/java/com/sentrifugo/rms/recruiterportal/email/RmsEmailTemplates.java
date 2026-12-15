@@ -138,12 +138,27 @@ public class RmsEmailTemplates {
     public BuiltEmail interviewInvite(String candidateName, String positionName, int round, String roundName,
                                       LocalDate date, LocalTime start, LocalTime end, String location,
                                       String panelName, String acceptUrl, String declineUrl, boolean reschedule) {
+        return interviewInvite(candidateName, positionName, round, roundName, date, start, end, location,
+                panelName, acceptUrl, declineUrl, reschedule, "ONLINE", null);
+    }
+
+    /**
+     * Candidate interview invite with Plant_10 mode details.
+     * ONLINE / ANY → join link; OFFLINE → location only (no Teams link).
+     */
+    public BuiltEmail interviewInvite(String candidateName, String positionName, int round, String roundName,
+                                      LocalDate date, LocalTime start, LocalTime end, String location,
+                                      String panelName, String acceptUrl, String declineUrl, boolean reschedule,
+                                      String interviewMode, String meetingLink) {
         int safeRound = Math.max(round, 1);
         String name = cleanRoundName(roundName);
         // Subject: "Round 1 - Technical" (avoid nested brackets). Body Stage keeps "Round 1 (Technical)".
         String stageSubject = formatRoundStageSubject(safeRound, name);
         String timeLabel = IstTime.formatTime(start) + " – " + IstTime.formatTime(end);
-        String details = interviewDetailsListHtml(safeRound, name, date, timeLabel, location);
+        String details = interviewDetailsListHtml(safeRound, name, date, timeLabel, location,
+                interviewMode, meetingLink);
+        boolean offline = interviewMode != null && interviewMode.trim().equalsIgnoreCase("OFFLINE");
+        String prep = interviewPrepAndConfirm(offline);
 
         String subject;
         String body;
@@ -155,7 +170,7 @@ public class RmsEmailTemplates {
                     + " position at " + bold(esc(companyName))
                     + " has been rescheduled. Please ignore the earlier schedule and find the updated details below.")
                     + details
-                    + interviewPrepAndConfirm()
+                    + prep
                     + calendarNote()
                     + actionButtons(acceptUrl, "Accept Interview", "#1b7a3d", declineUrl, "Decline Interview", "#a20e37")
                     + teamHrSignOff();
@@ -167,7 +182,7 @@ public class RmsEmailTemplates {
                     + ". We are pleased to invite you to the first round of interviews for the "
                     + bold(esc(positionName)) + " position.")
                     + details
-                    + interviewPrepAndConfirm()
+                    + prep
                     + calendarNote()
                     + actionButtons(acceptUrl, "Accept Interview", "#1b7a3d", declineUrl, "Decline Interview", "#a20e37")
                     + teamHrSignOff();
@@ -178,7 +193,7 @@ public class RmsEmailTemplates {
                     + "Based on our conversation, we are pleased to invite you to the next stage of the selection process for the "
                     + bold(esc(positionName)) + " position at " + bold(esc(companyName)) + ".")
                     + details
-                    + interviewPrepAndConfirm()
+                    + prep
                     + calendarNote()
                     + actionButtons(acceptUrl, "Accept Interview", "#1b7a3d", declineUrl, "Decline Interview", "#a20e37")
                     + teamHrSignOff();
@@ -495,10 +510,28 @@ public class RmsEmailTemplates {
      * Stage HTML: structural parentheses around an HTML-escaped name so user text like
      * {@code Tech (L1)} or {@code </li><script>} cannot break markup or look like injection.
      */
-    private String interviewDetailsListHtml(int round, String roundName, LocalDate date, String timeLabel, String location) {
+    private String interviewDetailsListHtml(int round, String roundName, LocalDate date, String timeLabel,
+                                            String location, String interviewMode, String meetingLink) {
         String stageHtml = "Round " + Math.max(round, 1);
         if (roundName != null && !roundName.isBlank()) {
             stageHtml = stageHtml + " (" + esc(roundName) + ")";
+        }
+        String modeRaw = interviewMode != null ? interviewMode.trim().toUpperCase() : "ONLINE";
+        boolean offline = "OFFLINE".equals(modeRaw);
+        boolean any = "ANY".equals(modeRaw);
+        String modeLabel = offline ? "Offline (In person)"
+                : any ? "Any (Online or in person)"
+                : "Online (Virtual)";
+        StringBuilder extra = new StringBuilder();
+        extra.append("<li><b>Mode of Interview:</b> ").append(modeLabel).append("</li>");
+        // Join link for Online and Any only — not Offline.
+        if (offline) {
+            extra.append("<li><b>Interview link to join:</b> Not applicable (offline interview)</li>");
+        } else {
+            String linkHtml = notBlank(meetingLink)
+                    ? "<a href=\"" + escAttr(meetingLink.trim()) + "\" style=\"color:#1b5e3b;font-weight:600;\">Join Microsoft Teams meeting</a>"
+                    : "-";
+            extra.append("<li><b>Interview link to join:</b> ").append(linkHtml).append("</li>");
         }
         return "<p style='margin:16px 0 6px;'><b>Interview Details:</b></p>"
                 + "<ul style='margin:0 0 16px;padding-left:18px;line-height:1.6;'>"
@@ -506,9 +539,16 @@ public class RmsEmailTemplates {
                 + "<li><b>Date:</b> " + IstTime.formatDate(date) + "</li>"
                 + "<li><b>Time:</b> " + esc(timeLabel) + "</li>"
                 + "<li><b>Interview Location:</b> " + esc(nz(location)) + "</li>"
-                + "<li><b>Interview link to join:</b> -</li>"
-                + "<li><b>Mode of Interview:</b> -</li>"
+                + extra
                 + "</ul>";
+    }
+
+    /** Escape for use inside HTML attribute values. */
+    private static String escAttr(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     /** Strip CR/LF/tabs so values never split email subject/headers. */
@@ -519,9 +559,13 @@ public class RmsEmailTemplates {
         return value.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
     }
 
-    private String interviewPrepAndConfirm() {
-        return p(bold("To ensure a smooth start, please login 5 minutes prior to your scheduled interview time. "
-                + "We also request that you dress in professional attire for the interview."))
+    private String interviewPrepAndConfirm(boolean offline) {
+        String prep = offline
+                ? "To ensure a smooth start, please arrive at the venue by the reporting time listed above. "
+                + "We also request that you dress in professional attire for the interview."
+                : "To ensure a smooth start, please login 5 minutes prior to your scheduled interview time. "
+                + "We also request that you dress in professional attire for the interview.";
+        return p(bold(prep))
                 + p("Please confirm your availability by clicking one of the response buttons below so your decision is recorded in our system:");
     }
 

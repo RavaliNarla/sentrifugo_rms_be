@@ -1,5 +1,7 @@
 package com.sentrifugo.rms.recruiterportal.service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sentrifugo.rms.common.exception.CommonException;
 import com.sentrifugo.rms.common.exception.ResourceNotFoundException;
 import com.sentrifugo.rms.common.service.FileStorageService;
@@ -8,22 +10,28 @@ import com.sentrifugo.rms.common.util.LocationScope;
 import com.sentrifugo.rms.common.util.SecurityUtils;
 import com.sentrifugo.rms.db.entity.*;
 import com.sentrifugo.rms.db.enums.EmploymentType;
+import com.sentrifugo.rms.db.enums.HiringType;
 import com.sentrifugo.rms.db.enums.PositionStatus;
 import com.sentrifugo.rms.db.enums.RequisitionStatus;
 import com.sentrifugo.rms.db.repository.*;
 import com.sentrifugo.rms.recruiterportal.dto.JobPositionDTO;
+import com.sentrifugo.rms.recruiterportal.dto.QualificationEducationDTO;
+import com.sentrifugo.rms.recruiterportal.dto.QualificationGroupDTO;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.time.LocalDate;
+import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import com.sentrifugo.rms.common.util.IstTime;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class JobPositionService {
@@ -41,11 +49,13 @@ public class JobPositionService {
     private final SecurityUtils securityUtils;
     private final UserLocationService userLocationService;
     private final PlantDataAccess plantDataAccess;
+    private final ObjectMapper objectMapper;
 
     private static final String APPROVAL_DOCS_FOLDER = "approval-docs";
+    private static final String JD_DOCS_FOLDER = "jd-docs";
 
     @Transactional
-    public JobPositionDTO create(JobPositionDTO dto, MultipartFile approvalDoc) {
+    public JobPositionDTO create(JobPositionDTO dto, MultipartFile approvalDoc, MultipartFile jdDoc) {
         JobRequisitionEntity requisition = jobRequisitionRepository.findById(dto.getRequisitionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Requisition not found"));
         if (requisition.getStatus() != RequisitionStatus.NEW
@@ -57,9 +67,6 @@ public class JobPositionService {
         applyRequisitionScope(requisition, dto);
         applyPlantLocationScope(dto);
         validateMandatoryFields(dto);
-        if (approvalDoc == null || approvalDoc.isEmpty()) {
-            throw new CommonException("Upload Approval Email/Document is required.");
-        }
 
         if (jobPositionRepository.existsByRequisitionIdAndDepartmentIdAndLocationIdAndPositionTitleId(
                 dto.getRequisitionId(), dto.getDepartmentId(), dto.getLocationId(), dto.getPositionTitleId())) {
@@ -71,13 +78,14 @@ public class JobPositionService {
                 .status(PositionStatus.NEW)
                 .build();
         applyFields(entity, dto);
-        entity.setApprovalDocUrl(fileStorageService.store(approvalDoc, APPROVAL_DOCS_FOLDER));
+        applyApprovalDoc(entity, dto, approvalDoc);
+        applyJdDoc(entity, dto, jdDoc);
 
         return toDto(jobPositionRepository.save(entity));
     }
 
     @Transactional
-    public JobPositionDTO update(UUID id, JobPositionDTO dto, MultipartFile approvalDoc) {
+    public JobPositionDTO update(UUID id, JobPositionDTO dto, MultipartFile approvalDoc, MultipartFile jdDoc) {
         JobPositionEntity entity = jobPositionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Position not found"));
 
@@ -87,9 +95,6 @@ public class JobPositionService {
         applyRequisitionScope(requisition, dto);
         applyPlantLocationScope(dto);
         validateMandatoryFields(dto);
-        if ((approvalDoc == null || approvalDoc.isEmpty()) && entity.getApprovalDocUrl() == null) {
-            throw new CommonException("Upload Approval Email/Document is required.");
-        }
 
         if (!entity.getDepartmentId().equals(dto.getDepartmentId())
                 || !entity.getLocationId().equals(dto.getLocationId())
@@ -101,11 +106,37 @@ public class JobPositionService {
         }
 
         applyFields(entity, dto);
-        if (approvalDoc != null && !approvalDoc.isEmpty()) {
-            entity.setApprovalDocUrl(fileStorageService.store(approvalDoc, APPROVAL_DOCS_FOLDER));
-        }
+        applyApprovalDoc(entity, dto, approvalDoc);
+        applyJdDoc(entity, dto, jdDoc);
 
         return toDto(jobPositionRepository.save(entity));
+    }
+
+    private void applyApprovalDoc(JobPositionEntity entity, JobPositionDTO dto, MultipartFile approvalDoc) {
+        if (approvalDoc != null && !approvalDoc.isEmpty()) {
+            entity.setApprovalDocUrl(fileStorageService.store(approvalDoc, APPROVAL_DOCS_FOLDER));
+            return;
+        }
+        if (Boolean.TRUE.equals(dto.getClearApprovalDoc())) {
+            fileStorageService.deleteQuietly(entity.getApprovalDocUrl());
+            entity.setApprovalDocUrl(null);
+        }
+    }
+
+    private void applyJdDoc(JobPositionEntity entity, JobPositionDTO dto, MultipartFile jdDoc) {
+        if (jdDoc != null && !jdDoc.isEmpty()) {
+            entity.setJdDocUrl(fileStorageService.storeShared(jdDoc, JD_DOCS_FOLDER));
+            return;
+        }
+        if (Boolean.TRUE.equals(dto.getClearJdDoc())) {
+            fileStorageService.deleteQuietly(entity.getJdDocUrl());
+            entity.setJdDocUrl(null);
+            return;
+        }
+        // Adopt master / reused JD path when no new upload (shared/ keys are readable by both portals).
+        if (dto.getJdDocUrl() != null && !dto.getJdDocUrl().isBlank()) {
+            entity.setJdDocUrl(dto.getJdDocUrl().trim());
+        }
     }
 
     private void applyFields(JobPositionEntity entity, JobPositionDTO dto) {
@@ -115,17 +146,24 @@ public class JobPositionService {
         applyMasterSnapshots(entity, dto.getDepartmentId(), dto.getLocationId(), dto.getPositionTitleId());
         entity.setJobDescription(dto.getJobDescription());
         entity.setRolesResponsibilities(dto.getRolesResponsibilities());
-        entity.setEducationQualificationId(dto.getEducationQualificationId());
-        entity.setSpecializationId(dto.getSpecializationId());
-        entity.setExperienceYears(dto.getExperienceYears());
-        entity.setCertificationId(dto.getCertificationId());
+        applyQualificationGroups(entity, dto);
+        Integer minExp = dto.getMinExperienceYears() != null ? dto.getMinExperienceYears() : dto.getExperienceYears();
+        Integer maxExp = dto.getMaxExperienceYears();
+        entity.setMinExperienceYears(minExp);
+        entity.setMaxExperienceYears(maxExp);
+        // Keep legacy column in sync with min so older readers still see a value.
+        entity.setExperienceYears(minExp);
+        entity.setMinCtc(dto.getMinCtc());
+        entity.setMaxCtc(dto.getMaxCtc());
         entity.setMedicalFitnessRequired(Boolean.TRUE.equals(dto.getMedicalFitnessRequired()));
         entity.setEmploymentType(dto.getEmploymentType() != null ? EmploymentType.valueOf(dto.getEmploymentType()) : EmploymentType.REGULAR);
         // Contractual Period only makes sense for CONTRACT employment - clear it otherwise so no stale value lingers.
         entity.setContractualPeriod(entity.getEmploymentType() == EmploymentType.CONTRACT ? dto.getContractualPeriod() : null);
+        entity.setHiringType(dto.getHiringType() != null && !dto.getHiringType().isBlank()
+                ? HiringType.valueOf(dto.getHiringType()) : null);
         entity.setVacancies(dto.getVacancies());
         entity.setApprovedById(dto.getApprovedById());
-        entity.setApprovedByOtherText(dto.getApprovedByOtherText());
+        entity.setApprovedByOtherText(dto.getApprovedById() == null ? null : dto.getApprovedByOtherText());
         entity.setApprovedOn(dto.getApprovedOn());
     }
 
@@ -188,11 +226,30 @@ public class JobPositionService {
                 || dto.getJobDescription() == null || dto.getJobDescription().isBlank()) {
             throw new CommonException("Department, Location, Position Title and Job Description are required.");
         }
-        if (dto.getEducationQualificationId() == null) {
-            throw new CommonException("Education Requirement is required.");
+        validateQualificationGroups(dto);
+        // Experience min/max optional (Plant_07); empty or 0–99 (1–2 digits); when both set, max >= min.
+        Integer minExp = dto.getMinExperienceYears() != null ? dto.getMinExperienceYears() : dto.getExperienceYears();
+        Integer maxExp = dto.getMaxExperienceYears();
+        if (minExp != null && (minExp < 0 || minExp > 99)) {
+            throw new CommonException("Minimum experience must be between 0 and 99, or blank.");
         }
-        if (dto.getExperienceYears() == null) {
-            throw new CommonException("Experience Required (years) is required.");
+        if (maxExp != null && (maxExp < 0 || maxExp > 99)) {
+            throw new CommonException("Maximum experience must be between 0 and 99, or blank.");
+        }
+        if (minExp != null && maxExp != null && maxExp < minExp) {
+            throw new CommonException("Maximum experience cannot be less than minimum experience.");
+        }
+        // CTC optional (Plant_18); when both set, max must be >= min.
+        BigDecimal minCtc = dto.getMinCtc();
+        BigDecimal maxCtc = dto.getMaxCtc();
+        if (minCtc != null && minCtc.compareTo(BigDecimal.ZERO) < 0) {
+            throw new CommonException("Minimum CTC cannot be negative.");
+        }
+        if (maxCtc != null && maxCtc.compareTo(BigDecimal.ZERO) < 0) {
+            throw new CommonException("Maximum CTC cannot be negative.");
+        }
+        if (minCtc != null && maxCtc != null && maxCtc.compareTo(minCtc) < 0) {
+            throw new CommonException("Maximum CTC cannot be less than minimum CTC.");
         }
         if (dto.getVacancies() == null || dto.getVacancies() < 1) {
             throw new CommonException("Number of Positions to be Hired is required.");
@@ -200,22 +257,27 @@ public class JobPositionService {
         if (dto.getEmploymentType() == null || dto.getEmploymentType().isBlank()) {
             throw new CommonException("Employment Type is required.");
         }
+        if (dto.getHiringType() == null || dto.getHiringType().isBlank()) {
+            throw new CommonException("Hiring type is required (New position or Replacement).");
+        }
+        try {
+            HiringType.valueOf(dto.getHiringType());
+        } catch (IllegalArgumentException ex) {
+            throw new CommonException("Hiring type must be New position or Replacement.");
+        }
         if (!Boolean.TRUE.equals(dto.getMedicalFitnessRequired())) {
             throw new CommonException("Medical Fitness Required must be checked.");
         }
-        if (dto.getApprovedById() == null) {
-            throw new CommonException("Approved By is required.");
-        }
-        if (dto.getApprovedOn() == null) {
-            throw new CommonException("Approved On is required.");
-        }
-        if (dto.getApprovedOn().isAfter(IstTime.today())) {
+        // Indent / approval fields are optional (Plant_03). Validate only when provided.
+        if (dto.getApprovedOn() != null && dto.getApprovedOn().isAfter(IstTime.today())) {
             throw new CommonException("Approved On cannot be a future date.");
         }
-        ApprovedByRoleEntity role = approvedByRoleRepository.findById(dto.getApprovedById()).orElse(null);
-        if (role != null && "others".equalsIgnoreCase(role.getName())
-                && (dto.getApprovedByOtherText() == null || dto.getApprovedByOtherText().isBlank())) {
-            throw new CommonException("Please enter the approver's name for 'Others'.");
+        if (dto.getApprovedById() != null) {
+            ApprovedByRoleEntity role = approvedByRoleRepository.findById(dto.getApprovedById()).orElse(null);
+            if (role != null && "others".equalsIgnoreCase(role.getName())
+                    && (dto.getApprovedByOtherText() == null || dto.getApprovedByOtherText().isBlank())) {
+                throw new CommonException("Please enter the approver's name for 'Others'.");
+            }
         }
     }
 
@@ -260,6 +322,111 @@ public class JobPositionService {
         return toDto(entity);
     }
 
+    private void validateQualificationGroups(JobPositionDTO dto) {
+        List<QualificationGroupDTO> groups = sanitizeGroups(dto.getQualificationGroups());
+        boolean hasEducation = groups.stream()
+                .flatMap(g -> g.getEducations() == null ? java.util.stream.Stream.empty() : g.getEducations().stream())
+                .anyMatch(e -> e.getEducationQualificationId() != null);
+        if (!hasEducation) {
+            throw new CommonException("At least one Education Requirement is required.");
+        }
+        dto.setQualificationGroups(groups);
+    }
+
+    private void applyQualificationGroups(JobPositionEntity entity, JobPositionDTO dto) {
+        List<QualificationGroupDTO> groups = sanitizeGroups(dto.getQualificationGroups());
+        try {
+            entity.setQualificationGroupsJson(groups.isEmpty() ? null : objectMapper.writeValueAsString(groups));
+        } catch (Exception ex) {
+            throw new CommonException("Failed to save qualification groups: " + ex.getMessage());
+        }
+    }
+
+    private static List<QualificationGroupDTO> sanitizeGroups(List<QualificationGroupDTO> raw) {
+        List<QualificationGroupDTO> out = new ArrayList<>();
+        if (raw == null) {
+            return out;
+        }
+        for (QualificationGroupDTO g : raw) {
+            if (g == null) {
+                continue;
+            }
+            List<QualificationEducationDTO> edus = new ArrayList<>();
+            if (g.getEducations() != null) {
+                for (QualificationEducationDTO e : g.getEducations()) {
+                    if (e == null || e.getEducationQualificationId() == null) {
+                        continue;
+                    }
+                    List<UUID> specs = e.getSpecializationIds() == null ? new ArrayList<>()
+                            : e.getSpecializationIds().stream().filter(id -> id != null).distinct()
+                            .collect(Collectors.toCollection(ArrayList::new));
+                    List<UUID> certs = e.getCertificationIds() == null ? new ArrayList<>()
+                            : e.getCertificationIds().stream().filter(id -> id != null).distinct()
+                            .collect(Collectors.toCollection(ArrayList::new));
+                    edus.add(QualificationEducationDTO.builder()
+                            .educationQualificationId(e.getEducationQualificationId())
+                            .specializationIds(specs)
+                            .certificationIds(certs)
+                            .build());
+                }
+            }
+            if (edus.isEmpty()) {
+                continue;
+            }
+            out.add(QualificationGroupDTO.builder().educations(edus).build());
+        }
+        return out;
+    }
+
+    private List<QualificationGroupDTO> readGroups(JobPositionEntity entity) {
+        String json = entity.getQualificationGroupsJson();
+        if (json == null || json.isBlank()) {
+            return new ArrayList<>();
+        }
+        try {
+            List<QualificationGroupDTO> parsed = objectMapper.readValue(json, new TypeReference<>() {});
+            return parsed != null ? parsed : new ArrayList<>();
+        } catch (Exception ex) {
+            log.warn("Could not parse qualification_groups for position {}: {}", entity.getId(), ex.getMessage());
+            return new ArrayList<>();
+        }
+    }
+
+    private List<QualificationGroupDTO> enrichGroupNames(
+            List<QualificationGroupDTO> groups,
+            Map<UUID, String> educationQualifications,
+            Map<UUID, String> specializations,
+            Map<UUID, String> certifications) {
+        List<QualificationGroupDTO> enriched = new ArrayList<>();
+        for (QualificationGroupDTO g : groups) {
+            List<QualificationEducationDTO> edus = new ArrayList<>();
+            if (g.getEducations() != null) {
+                for (QualificationEducationDTO e : g.getEducations()) {
+                    List<UUID> specIds = e.getSpecializationIds() == null ? List.of() : e.getSpecializationIds();
+                    List<String> specNames = specIds.stream()
+                            .map(specializations::get)
+                            .filter(n -> n != null && !n.isBlank())
+                            .collect(Collectors.toList());
+                    List<UUID> certIds = e.getCertificationIds() == null ? List.of() : e.getCertificationIds();
+                    List<String> certNames = certIds.stream()
+                            .map(certifications::get)
+                            .filter(n -> n != null && !n.isBlank())
+                            .collect(Collectors.toList());
+                    edus.add(QualificationEducationDTO.builder()
+                            .educationQualificationId(e.getEducationQualificationId())
+                            .educationQualificationName(educationQualifications.get(e.getEducationQualificationId()))
+                            .specializationIds(new ArrayList<>(specIds))
+                            .specializationNames(specNames)
+                            .certificationIds(new ArrayList<>(certIds))
+                            .certificationNames(certNames)
+                            .build());
+                }
+            }
+            enriched.add(QualificationGroupDTO.builder().educations(edus).build());
+        }
+        return enriched;
+    }
+
     private JobPositionDTO toDto(JobPositionEntity entity) {
         Map<UUID, String> departments = departmentRepository.findAll().stream()
                 .collect(Collectors.toMap(DepartmentEntity::getId, DepartmentEntity::getName));
@@ -283,6 +450,9 @@ public class JobPositionService {
         String positionTitleName = entity.getPositionTitleName() != null
                 ? entity.getPositionTitleName() : positionTitles.get(entity.getPositionTitleId());
 
+        List<QualificationGroupDTO> groups = enrichGroupNames(
+                readGroups(entity), educationQualifications, specializations, certifications);
+
         return JobPositionDTO.builder()
                 .id(entity.getId())
                 .requisitionId(entity.getRequisitionId())
@@ -294,17 +464,20 @@ public class JobPositionService {
                 .positionTitleName(positionTitleName)
                 .jobDescription(entity.getJobDescription())
                 .rolesResponsibilities(entity.getRolesResponsibilities())
-                .educationQualificationId(entity.getEducationQualificationId())
-                .educationQualificationName(educationQualifications.get(entity.getEducationQualificationId()))
-                .specializationId(entity.getSpecializationId())
-                .specializationName(specializations.get(entity.getSpecializationId()))
-                .experienceYears(entity.getExperienceYears())
-                .certificationId(entity.getCertificationId())
-                .certificationName(certifications.get(entity.getCertificationId()))
+                .qualificationGroups(groups)
+                .experienceYears(entity.getMinExperienceYears() != null
+                        ? entity.getMinExperienceYears() : entity.getExperienceYears())
+                .minExperienceYears(entity.getMinExperienceYears() != null
+                        ? entity.getMinExperienceYears() : entity.getExperienceYears())
+                .maxExperienceYears(entity.getMaxExperienceYears())
+                .minCtc(entity.getMinCtc())
+                .maxCtc(entity.getMaxCtc())
                 .medicalFitnessRequired(entity.getMedicalFitnessRequired())
                 .contractualPeriod(entity.getContractualPeriod())
                 .employmentType(entity.getEmploymentType() != null ? entity.getEmploymentType().name() : null)
+                .hiringType(entity.getHiringType() != null ? entity.getHiringType().name() : null)
                 .vacancies(entity.getVacancies())
+                .jdDocUrl(entity.getJdDocUrl())
                 .approvalDocUrl(entity.getApprovalDocUrl())
                 .approvedById(entity.getApprovedById())
                 .approvedByName(approvedByRoles.get(entity.getApprovedById()))

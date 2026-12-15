@@ -437,6 +437,13 @@ public class InterviewPoolService {
                 .membersTotal(membersTotal)
                 .round(round)
                 .roundName(roundName)
+                .interviewMode(schedule != null && schedule.getInterviewMode() != null
+                        ? schedule.getInterviewMode().name() : null)
+                .meetingLink(schedule != null ? schedule.getMeetingLink() : null)
+                .venueAddress(schedule != null ? schedule.getVenueAddress() : null)
+                .reportingTime(schedule != null ? schedule.getReportingTime() : null)
+                .offlineDetails(schedule != null ? schedule.getOfflineDetails() : null)
+                .interviewLocationName(schedule != null ? schedule.getInterviewLocationName() : null)
                 .myScore(myScore)
                 .myRationale(myRationale)
                 .myDecision(myDecision)

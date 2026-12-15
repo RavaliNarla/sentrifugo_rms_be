@@ -1,6 +1,7 @@
 package com.sentrifugo.rms.db.entity;
 
 import com.sentrifugo.rms.db.enums.EmploymentType;
+import com.sentrifugo.rms.db.enums.HiringType;
 import com.sentrifugo.rms.db.enums.PositionStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -16,6 +17,7 @@ import lombok.experimental.SuperBuilder;
 import org.hibernate.annotations.SQLDelete;
 import org.hibernate.annotations.Where;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.UUID;
 
@@ -66,17 +68,35 @@ public class JobPositionEntity extends BaseEntity<UUID> {
     @Column(name = "roles_responsibilities", columnDefinition = "TEXT")
     private String rolesResponsibilities;
 
-    @Column(name = "education_qualification_id")
-    private UUID educationQualificationId;
+    /**
+     * Plant_01 / Plant_08: JSON array of qualification groups (OR).
+     * Each education row may include specializationIds + certificationIds.
+     */
+    @Column(name = "qualification_groups", columnDefinition = "TEXT")
+    private String qualificationGroupsJson;
 
-    @Column(name = "specialization_id")
-    private UUID specializationId;
-
+    /**
+     * Legacy single experience value. Prefer {@link #minExperienceYears} / {@link #maxExperienceYears}
+     * (Plant_07). Kept for older rows; new writes mirror min into this column.
+     */
     @Column(name = "experience_years")
     private Integer experienceYears;
 
-    @Column(name = "certification_id")
-    private UUID certificationId;
+    /** Optional minimum years of experience (Plant_07). */
+    @Column(name = "min_experience_years")
+    private Integer minExperienceYears;
+
+    /** Optional maximum years of experience (Plant_07). */
+    @Column(name = "max_experience_years")
+    private Integer maxExperienceYears;
+
+    /** Optional budget floor in INR (Plant_18). */
+    @Column(name = "min_ctc", precision = 12, scale = 2)
+    private BigDecimal minCtc;
+
+    /** Optional budget ceiling in INR (Plant_18). */
+    @Column(name = "max_ctc", precision = 12, scale = 2)
+    private BigDecimal maxCtc;
 
     @Column(name = "medical_fitness_required")
     @Builder.Default
@@ -90,9 +110,19 @@ public class JobPositionEntity extends BaseEntity<UUID> {
     @Builder.Default
     private EmploymentType employmentType = EmploymentType.REGULAR;
 
+    /** New hire vs replacement (Plant_02). Required on create/update; backfilled NEW_POSITION for legacy rows. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "hiring_type")
+    @Builder.Default
+    private HiringType hiringType = HiringType.NEW_POSITION;
+
     @Column(name = "vacancies")
     @Builder.Default
     private Integer vacancies = 1;
+
+    /** Optional Job Description document (Plant_03); distinct from Roles & Responsibilities text. */
+    @Column(name = "jd_doc_url")
+    private String jdDocUrl;
 
     @Column(name = "approval_doc_url")
     private String approvalDocUrl;

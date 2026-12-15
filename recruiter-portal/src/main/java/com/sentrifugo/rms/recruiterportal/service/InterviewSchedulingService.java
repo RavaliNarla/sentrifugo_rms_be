@@ -8,6 +8,7 @@ import com.sentrifugo.rms.common.util.IstTime;
 import com.sentrifugo.rms.common.util.SecurityUtils;
 import com.sentrifugo.rms.db.entity.*;
 import com.sentrifugo.rms.db.enums.CandidateStatus;
+import com.sentrifugo.rms.db.enums.InterviewMode;
 import com.sentrifugo.rms.db.repository.*;
 import com.sentrifugo.rms.recruiterportal.dto.InterviewScheduleListItemDTO;
 import com.sentrifugo.rms.recruiterportal.dto.MultiDayScheduleRequest;
@@ -42,6 +43,9 @@ public class InterviewSchedulingService {
 
     private static final int DEFAULT_DURATION_MINUTES = 30;
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd-MMM-yyyy");
+    /** Placeholder Teams join URL until real meeting generation exists (Plant_10). */
+    private static final String PLACEHOLDER_TEAMS_LINK =
+            "https://teams.microsoft.com/l/meetup-join/19%3ameeting_RMSDemoPlaceholder%40thread.v2/0";
     /** Statuses that keep a panel member's slot occupied. */
     private static final Set<CandidateStatus> SLOT_HOLDING_STATUSES = EnumSet.of(
             CandidateStatus.INVITE_SENT,
@@ -283,10 +287,13 @@ public class InterviewSchedulingService {
         List<PendingMail> mails = new ArrayList<>();
         InterviewPanelEntity panel = interviewPanelRepository.findById(request.getPanelId()).orElse(null);
         LocalDateTime now = IstTime.now();
+        Map<UUID, ScheduleInterviewRequest.CandidateSlot> slotExtras = indexCandidateSlots(request);
 
         for (int i = 0; i < candidates.size(); i++) {
             CandidateEntity candidate = candidates.get(i);
             Slot slot = slots.get(i);
+            ScheduleInterviewRequest.CandidateSlot extras = slotExtras.get(candidate.getId());
+            ModeDetails modeDetails = resolveModeDetails(candidate.getName(), extras);
 
             // Reuse the candidate's row even if an earlier interview was cancelled (soft-deleted).
             InterviewScheduleEntity schedule = interviewScheduleRepository.findAnyByCandidateId(candidate.getId())
@@ -307,6 +314,12 @@ public class InterviewSchedulingService {
             } else if (request.getInterviewLocationName() != null && !request.getInterviewLocationName().isBlank()) {
                 schedule.setInterviewLocationName(request.getInterviewLocationName().trim());
             }
+            schedule.setInterviewMode(modeDetails.mode());
+            schedule.setMeetingLink(modeDetails.meetingLink());
+            // Venue/reporting/offline-details no longer collected — interview location name is enough.
+            schedule.setVenueAddress(null);
+            schedule.setReportingTime(null);
+            schedule.setOfflineDetails(null);
             schedule.setAcceptToken(token);
             schedule.setInviteSentAt(now);
             schedule.setInviteRespondedAt(null);
@@ -327,7 +340,8 @@ public class InterviewSchedulingService {
                     : resolveLocationName(candidate);
             String positionTitle = resolvePositionTitle(candidate);
             PendingMail mail = buildCandidateInviteEmail(
-                    candidate, slot, targetRound, roundName, panel, location, positionTitle, token, reschedule);
+                    candidate, slot, targetRound, roundName, panel, location, positionTitle, token, reschedule,
+                    modeDetails);
             if (mail != null) {
                 mails.add(mail);
             }
@@ -571,21 +585,43 @@ public class InterviewSchedulingService {
             String positionTitle = resolvePositionTitle(candidate);
             String location = resolveLocationName(candidate);
             String reqCode = resolveRequisitionCode(candidate);
-            String summary = "Interview: " + candidate.getName()
+            InterviewMode mode = schedule.getInterviewMode() != null
+                    ? schedule.getInterviewMode() : InterviewMode.ONLINE;
+            String modeLabel = switch (mode) {
+                case OFFLINE -> "Offline";
+                case ANY -> "Any (online or in person)";
+                default -> "Online";
+            };
+            String locForEvent = schedule.getInterviewLocationName() != null
+                    && !schedule.getInterviewLocationName().isBlank()
+                    ? schedule.getInterviewLocationName()
+                    : location;
+            String summary = "Interview (" + modeLabel + "): " + candidate.getName()
                     + (reqCode != null ? " | " + reqCode : "")
                     + (positionTitle != null ? " — " + positionTitle : "");
+            StringBuilder desc = new StringBuilder()
+                    .append("Candidate: ").append(candidate.getName())
+                    .append(reqCode != null ? "\\nRequisition: " + reqCode : "")
+                    .append(positionTitle != null ? "\\nPosition: " + positionTitle : "")
+                    .append(locForEvent != null ? "\\nLocation: " + locForEvent : "")
+                    .append("\\nMode: ").append(modeLabel)
+                    .append("\\nRound: ").append(schedule.getRound() != null ? schedule.getRound() : 1)
+                    .append("\\nTime: ").append(IstTime.fmtTime(schedule.getStartTime()))
+                    .append(" – ").append(IstTime.fmtTime(schedule.getEndTime()));
+            // Join link for Online / Any only (not Offline).
+            if (mode != InterviewMode.OFFLINE
+                    && schedule.getMeetingLink() != null && !schedule.getMeetingLink().isBlank()) {
+                desc.append("\\nJoin link: ").append(schedule.getMeetingLink());
+            }
+            if (candidate.getEmail() != null) {
+                desc.append("\\nEmail: ").append(candidate.getEmail());
+            }
+            desc.append("\\nStatus: ").append(candidate.getStatus().name());
             events.add(new IcsCalendarBuilder.Event(
                     schedule.getId() + "@interview.sentrifugo-rms",
                     summary,
-                    "Candidate: " + candidate.getName()
-                            + (reqCode != null ? "\\nRequisition: " + reqCode : "")
-                            + (positionTitle != null ? "\\nPosition: " + positionTitle : "")
-                            + (location != null ? "\\nLocation: " + location : "")
-                            + "\\nRound: " + (schedule.getRound() != null ? schedule.getRound() : 1)
-                            + "\\nTime: " + IstTime.fmtTime(schedule.getStartTime()) + " – " + IstTime.fmtTime(schedule.getEndTime())
-                            + (candidate.getEmail() != null ? "\\nEmail: " + candidate.getEmail() : "")
-                            + "\\nStatus: " + candidate.getStatus().name(),
-                    location,
+                    desc.toString(),
+                    locForEvent,
                     schedule.getInterviewDate(),
                     schedule.getStartTime(),
                     schedule.getEndTime()
@@ -1046,7 +1082,8 @@ public class InterviewSchedulingService {
 
     private PendingMail buildCandidateInviteEmail(CandidateEntity candidate, Slot slot, int round, String roundName,
                                                   InterviewPanelEntity panel, String location,
-                                                  String positionTitle, UUID token, boolean reschedule) {
+                                                  String positionTitle, UUID token, boolean reschedule,
+                                                  ModeDetails modeDetails) {
         if (candidate.getEmail() == null || candidate.getEmail().isBlank()) {
             return null;
         }
@@ -1060,23 +1097,68 @@ public class InterviewSchedulingService {
                 resolvedRoundName = meta.getRoundName();
             }
         }
+        String modeName = modeDetails.mode().name();
         RmsEmailTemplates.BuiltEmail email = emailTemplates.interviewInvite(
                 candidate.getName(), positionTitle, round, resolvedRoundName,
                 slot.date(), slot.start(), slot.end(), location,
-                panel != null ? panel.getName() : null, acceptUrl, declineUrl, reschedule);
+                panel != null ? panel.getName() : null, acceptUrl, declineUrl, reschedule,
+                modeName, modeDetails.meetingLink());
         String roundLabel = "Round " + Math.max(round, 1)
                 + (resolvedRoundName != null && !resolvedRoundName.isBlank()
                 ? " (" + resolvedRoundName + ")" : "");
+        String icsDesc = switch (modeDetails.mode()) {
+            case OFFLINE -> "Mode: Offline (in person). Please use Accept / Decline in your invite email to confirm.";
+            case ANY -> "Mode: Any (online or in person). Join link is in your invite email if attending virtually. "
+                    + "Please use Accept / Decline in your invite email to confirm.";
+            default -> "Mode: Online (virtual). Join link is in your invite email. "
+                    + "Please use Accept / Decline in your invite email to confirm.";
+        };
         IcsCalendarBuilder.Event event = new IcsCalendarBuilder.Event(
                 token + "@invite.sentrifugo-rms",
                 "Interview" + (positionTitle != null ? " — " + positionTitle : "")
                         + " (" + roundLabel + ")",
-                "Please use Accept / Decline in your invite email to confirm. This calendar entry is a reminder only.",
+                icsDesc,
                 location, slot.date(), slot.start(), slot.end());
         byte[] ics = IcsCalendarBuilder.singleEventIcs(event);
         List<MailService.Attachment> attachments = List.of(
                 new MailService.Attachment("interview-invite.ics", ics, IcsCalendarBuilder.CONTENT_TYPE));
         return new PendingMail(candidate.getEmail(), email.subject(), email.html(), attachments, true);
+    }
+
+    private static Map<UUID, ScheduleInterviewRequest.CandidateSlot> indexCandidateSlots(ScheduleInterviewRequest request) {
+        Map<UUID, ScheduleInterviewRequest.CandidateSlot> map = new HashMap<>();
+        if (request.getCandidateSlots() == null) {
+            return map;
+        }
+        for (ScheduleInterviewRequest.CandidateSlot cs : request.getCandidateSlots()) {
+            if (cs != null && cs.getCandidateId() != null) {
+                map.put(cs.getCandidateId(), cs);
+            }
+        }
+        return map;
+    }
+
+    private record ModeDetails(InterviewMode mode, String meetingLink) {
+    }
+
+    private ModeDetails resolveModeDetails(String candidateName, ScheduleInterviewRequest.CandidateSlot extras) {
+        InterviewMode mode = InterviewMode.ONLINE;
+        if (extras != null && extras.getInterviewMode() != null && !extras.getInterviewMode().isBlank()) {
+            try {
+                mode = InterviewMode.valueOf(extras.getInterviewMode().trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ex) {
+                throw new CommonException("Invalid interview mode for '" + candidateName
+                        + "'. Use ONLINE, OFFLINE, or ANY.");
+            }
+        }
+        // Offline: location only (no Teams link). Online + Any: placeholder join link.
+        if (mode == InterviewMode.OFFLINE) {
+            return new ModeDetails(InterviewMode.OFFLINE, null);
+        }
+        String link = extras != null && extras.getMeetingLink() != null && !extras.getMeetingLink().isBlank()
+                ? extras.getMeetingLink().trim()
+                : PLACEHOLDER_TEAMS_LINK;
+        return new ModeDetails(mode, link);
     }
 
     private void notifyRecruiterOfInviteDecision(InterviewScheduleEntity schedule, CandidateEntity candidate, boolean accepted) {

@@ -1,15 +1,16 @@
 package com.sentrifugo.rms.masterportal.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sentrifugo.rms.common.dto.ApiResponse;
 import com.sentrifugo.rms.masterportal.dto.PositionTitleDTO;
 import com.sentrifugo.rms.masterportal.service.PositionTitleService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.UUID;
@@ -21,6 +22,7 @@ import java.util.UUID;
 public class PositionTitleController {
 
     private final PositionTitleService service;
+    private final ObjectMapper objectMapper;
 
     @Operation(summary = "Paginated list - syncs designations from HRMS when X-Hrms-Authorization is present")
     @GetMapping("/all")
@@ -43,13 +45,25 @@ public class PositionTitleController {
     }
 
     @PostMapping("/add")
-    public ResponseEntity<ApiResponse<PositionTitleDTO>> add(@Valid @RequestBody PositionTitleDTO dto) {
+    public ResponseEntity<ApiResponse<PositionTitleDTO>> add(@RequestBody PositionTitleDTO dto) {
         return ResponseEntity.ok(ApiResponse.ok(service.add(dto), "Position title added successfully"));
     }
 
-    @PutMapping("/update/{id}")
-    public ResponseEntity<ApiResponse<PositionTitleDTO>> update(@PathVariable UUID id, @Valid @RequestBody PositionTitleDTO dto) {
-        return ResponseEntity.ok(ApiResponse.ok(service.update(id, dto), "Position title updated successfully"));
+    @Operation(summary = "Update RMS-only fields (multipart: 'title' JSON + optional 'jdDoc' file)")
+    @PutMapping(value = "/update/{id}", consumes = "multipart/form-data")
+    public ResponseEntity<ApiResponse<PositionTitleDTO>> update(
+            @PathVariable UUID id,
+            @RequestPart("title") String titleJson,
+            @RequestPart(value = "jdDoc", required = false) MultipartFile jdDoc) throws Exception {
+        PositionTitleDTO dto = objectMapper.readValue(titleJson, PositionTitleDTO.class);
+        return ResponseEntity.ok(ApiResponse.ok(service.update(id, dto, jdDoc), "Position title updated successfully"));
+    }
+
+    /** JSON-only update kept for compatibility when no JD file is involved. */
+    @PutMapping(value = "/update/{id}", consumes = "application/json")
+    public ResponseEntity<ApiResponse<PositionTitleDTO>> updateJson(
+            @PathVariable UUID id, @RequestBody PositionTitleDTO dto) {
+        return ResponseEntity.ok(ApiResponse.ok(service.update(id, dto, null), "Position title updated successfully"));
     }
 
     @DeleteMapping("/delete/{id}")

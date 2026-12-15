@@ -27,5 +27,14 @@ public class PositionTitleDTO {
 
     private String jobDescription;
 
+    /** Optional JD document path for Apply Defaults on Add Position (Plant_03). */
+    private String jdDocUrl;
+
     private Integer minimumExperienceYears;
+
+    /** Optional max years default for Apply Defaults on Add Position (Plant_07). */
+    private Integer maximumExperienceYears;
+
+    /** When true on update, clears the stored JD document (no new file). */
+    private Boolean clearJdDoc;
 }

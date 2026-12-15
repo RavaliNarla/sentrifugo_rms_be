@@ -23,23 +23,25 @@ public class JobPositionController {
     private final JobPositionService jobPositionService;
     private final ObjectMapper objectMapper;
 
-    @Operation(summary = "Create a position under a requisition (multipart: 'position' JSON part + optional 'approvalDoc' file)")
+    @Operation(summary = "Create a position under a requisition (multipart: 'position' JSON + optional 'approvalDoc' / 'jdDoc' files)")
     @PostMapping(value = "/create", consumes = "multipart/form-data")
     public ResponseEntity<ApiResponse<JobPositionDTO>> create(
             @RequestPart("position") String positionJson,
-            @RequestPart(value = "approvalDoc", required = false) MultipartFile approvalDoc) throws Exception {
+            @RequestPart(value = "approvalDoc", required = false) MultipartFile approvalDoc,
+            @RequestPart(value = "jdDoc", required = false) MultipartFile jdDoc) throws Exception {
         JobPositionDTO dto = objectMapper.readValue(positionJson, JobPositionDTO.class);
-        return ResponseEntity.ok(ApiResponse.ok(jobPositionService.create(dto, approvalDoc), "Position created successfully"));
+        return ResponseEntity.ok(ApiResponse.ok(jobPositionService.create(dto, approvalDoc, jdDoc), "Position created successfully"));
     }
 
-    @Operation(summary = "Update a position (multipart: 'position' JSON part + optional 'approvalDoc' file)")
+    @Operation(summary = "Update a position (multipart: 'position' JSON + optional 'approvalDoc' / 'jdDoc' files)")
     @PutMapping(value = "/{id}", consumes = "multipart/form-data")
     public ResponseEntity<ApiResponse<JobPositionDTO>> update(
             @PathVariable UUID id,
             @RequestPart("position") String positionJson,
-            @RequestPart(value = "approvalDoc", required = false) MultipartFile approvalDoc) throws Exception {
+            @RequestPart(value = "approvalDoc", required = false) MultipartFile approvalDoc,
+            @RequestPart(value = "jdDoc", required = false) MultipartFile jdDoc) throws Exception {
         JobPositionDTO dto = objectMapper.readValue(positionJson, JobPositionDTO.class);
-        return ResponseEntity.ok(ApiResponse.ok(jobPositionService.update(id, dto, approvalDoc), "Position updated successfully"));
+        return ResponseEntity.ok(ApiResponse.ok(jobPositionService.update(id, dto, approvalDoc, jdDoc), "Position updated successfully"));
     }
 
     @Operation(summary = "Delete a position")
