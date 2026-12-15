@@ -16,9 +16,13 @@ public class SchemaConstraintFixer implements CommandLineRunner {
 
     private final JdbcTemplate jdbcTemplate;
 
+    /** Shared with master-portal SchemaConstraintFixer — avoid dual-portal DROP/ADD races. */
+    private static final long CANDIDATES_STATUS_LOCK = 874201315L;
+
     @Override
     public void run(String... args) {
         try {
+            jdbcTemplate.execute("SELECT pg_advisory_lock(" + CANDIDATES_STATUS_LOCK + ")");
             jdbcTemplate.execute("ALTER TABLE recruitment.candidates DROP CONSTRAINT IF EXISTS candidates_status_check");
             // Backfill old shortlist-reject label before re-adding the CHECK.
             int updated = jdbcTemplate.update(
@@ -41,9 +45,15 @@ public class SchemaConstraintFixer implements CommandLineRunner {
                       ]::text[])
                     )
                     """);
-            log.info("Ensured recruitment.candidates_status_check includes INVITE_SENT and DECLINED");
+            log.info("Ensured recruitment.candidates_status_check includes SENT_TO_ONBOARDING");
         } catch (Exception e) {
             log.warn("Could not refresh candidates_status_check: {}", e.getMessage());
+        } finally {
+            try {
+                jdbcTemplate.execute("SELECT pg_advisory_unlock(" + CANDIDATES_STATUS_LOCK + ")");
+            } catch (Exception ignored) {
+                // best-effort unlock
+            }
         }
 
         try {
