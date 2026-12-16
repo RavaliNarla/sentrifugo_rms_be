@@ -30,4 +30,6 @@ public class InterviewScheduleListItemDTO {
     private String locationName;
     private Integer round;
     private String roundName;
+    /** Plant_10: ONLINE, OFFLINE, or ANY. */
+    private String interviewMode;
 }

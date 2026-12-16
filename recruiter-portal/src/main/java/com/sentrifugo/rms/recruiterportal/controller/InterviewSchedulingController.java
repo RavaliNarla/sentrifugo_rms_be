@@ -55,7 +55,7 @@ public class InterviewSchedulingController {
         return ResponseEntity.ok(ApiResponse.ok(count, "Rescheduled " + count + " candidate(s)"));
     }
 
-    @Operation(summary = "Cancel INVITE_SENT / SCHEDULED interviews and free panel slots")
+    @Operation(summary = "Cancel INVITE_SENT / SCHEDULED (not QUALIFIED); restore prior status / previous round")
     @PostMapping("/cancel")
     public ResponseEntity<ApiResponse<Integer>> cancel(@RequestBody Map<String, List<UUID>> body) {
         List<UUID> ids = body != null ? body.get("candidateIds") : null;

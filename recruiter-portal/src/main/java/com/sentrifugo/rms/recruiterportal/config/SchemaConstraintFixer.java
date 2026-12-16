@@ -188,11 +188,35 @@ public class SchemaConstraintFixer implements CommandLineRunner {
             jdbcTemplate.execute("ALTER TABLE recruitment.interview_round_meta ADD COLUMN IF NOT EXISTS start_time time");
             jdbcTemplate.execute("ALTER TABLE recruitment.interview_round_meta ADD COLUMN IF NOT EXISTS end_time time");
             jdbcTemplate.execute("ALTER TABLE recruitment.interview_round_meta ADD COLUMN IF NOT EXISTS duration_minutes integer");
+            jdbcTemplate.execute("ALTER TABLE recruitment.interview_round_meta ADD COLUMN IF NOT EXISTS interview_mode varchar(16)");
             jdbcTemplate.execute("""
                     CREATE UNIQUE INDEX IF NOT EXISTS ux_interview_round_meta_candidate_round
                     ON recruitment.interview_round_meta (candidate_id, round)
                     WHERE is_active = true
                     """);
+            // Prefer live schedule when the same candidate+round still matches.
+            jdbcTemplate.update("""
+                    UPDATE recruitment.interview_round_meta m
+                       SET interview_mode = upper(btrim(s.interview_mode))
+                      FROM recruitment.interview_schedule s
+                     WHERE m.candidate_id = s.candidate_id
+                       AND m.round = COALESCE(s.round, 1)
+                       AND COALESCE(m.is_active, true) = true
+                       AND COALESCE(s.is_active, true) = true
+                       AND s.interview_mode IS NOT NULL
+                       AND btrim(s.interview_mode) <> ''
+                       AND (m.interview_mode IS NULL OR btrim(m.interview_mode) = '')
+                    """);
+            // Prior rounds (no longer on the live schedule) — default Online so history always has a mode.
+            int defaulted = jdbcTemplate.update("""
+                    UPDATE recruitment.interview_round_meta
+                       SET interview_mode = 'ONLINE'
+                     WHERE COALESCE(is_active, true) = true
+                       AND (interview_mode IS NULL OR btrim(interview_mode) = '')
+                    """);
+            if (defaulted > 0) {
+                log.info("Defaulted interview_mode=ONLINE on {} interview_round_meta row(s)", defaulted);
+            }
             // Seed current live schedules so Panel Management history is not empty after deploy.
             jdbcTemplate.execute("""
                     INSERT INTO recruitment.interview_round_meta (

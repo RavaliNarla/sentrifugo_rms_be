@@ -53,4 +53,8 @@ public class InterviewRoundMetaEntity extends BaseEntity<UUID> {
 
     @Column(name = "duration_minutes")
     private Integer durationMinutes;
+
+    /** Plant_10: ONLINE / OFFLINE / ANY — snapshot for Panel Management history. */
+    @Column(name = "interview_mode", length = 16)
+    private String interviewMode;
 }

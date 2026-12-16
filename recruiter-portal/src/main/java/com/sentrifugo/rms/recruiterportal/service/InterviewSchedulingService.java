@@ -332,7 +332,7 @@ public class InterviewSchedulingService {
             }
             schedule.setModifiedBy(schedulerId);
             saved.add(interviewScheduleRepository.save(schedule));
-            upsertRoundMeta(candidate.getId(), targetRound, roundName, slot);
+            upsertRoundMeta(candidate.getId(), targetRound, roundName, slot, modeDetails.mode());
 
             candidate.setStatus(CandidateStatus.INVITE_SENT);
             candidate.setFinalScore(null);
@@ -376,7 +376,12 @@ public class InterviewSchedulingService {
         return saved;
     }
 
-    /** Cancel INVITE_SENT / SCHEDULED interviews and free the panel slot. */
+    /**
+     * Cancel INVITE_SENT / SCHEDULED only (not QUALIFIED).
+     * Does not step SCHEDULED → INVITE_SENT: always returns to the status from before this round's invite —
+     * Round 1 → SHORTLISTED (Candidate Pool); later rounds → QUALIFIED at previous round
+     * (still Interview Pool, ready to schedule that round again).
+     */
     @Transactional
     public int cancelInterviews(List<UUID> candidateIds) {
         if (candidateIds == null || candidateIds.isEmpty()) {
@@ -408,11 +413,47 @@ public class InterviewSchedulingService {
             }
             archiveAcceptToken(schedule);
             schedule.setAcceptToken(null);
-            interviewScheduleRepository.delete(schedule);
+            schedule.setInviteSentAt(null);
+            schedule.setInviteRespondedAt(null);
+            schedule.setMeetingLink(null);
 
-            // Round 1 → Shortlisted; later rounds → Qualified (ready to re-schedule that round).
-            candidate.setStatus(round <= 1 ? CandidateStatus.SHORTLISTED : CandidateStatus.QUALIFIED);
-            candidate.setFinalScore(null);
+            // Drop this round's meta snapshot (invite/schedule being cancelled).
+            interviewRoundMetaRepository.findByCandidateIdAndRound(candidate.getId(), round)
+                    .ifPresent(interviewRoundMetaRepository::delete);
+
+            if (round <= 1) {
+                interviewScheduleRepository.delete(schedule);
+                candidate.setStatus(CandidateStatus.SHORTLISTED);
+                candidate.setFinalScore(null);
+            } else {
+                // Restore prior completed round so they stay in Interview Pool as R{n-1} QUALIFIED.
+                int prevRound = round - 1;
+                InterviewRoundMetaEntity prev = interviewRoundMetaRepository
+                        .findByCandidateIdAndRound(candidate.getId(), prevRound)
+                        .orElse(null);
+                schedule.setRound(prevRound);
+                schedule.setRoundName(prev != null ? prev.getRoundName() : null);
+                if (prev != null) {
+                    if (prev.getPanelId() != null) {
+                        schedule.setPanelId(prev.getPanelId());
+                    }
+                    schedule.setInterviewDate(prev.getInterviewDate());
+                    schedule.setStartTime(prev.getStartTime());
+                    schedule.setEndTime(prev.getEndTime());
+                    schedule.setDurationMinutes(prev.getDurationMinutes());
+                    if (prev.getInterviewMode() != null && !prev.getInterviewMode().isBlank()) {
+                        try {
+                            schedule.setInterviewMode(InterviewMode.valueOf(
+                                    prev.getInterviewMode().trim().toUpperCase(Locale.ROOT)));
+                        } catch (IllegalArgumentException ignored) {
+                            schedule.setInterviewMode(null);
+                        }
+                    }
+                }
+                interviewScheduleRepository.save(schedule);
+                candidate.setStatus(CandidateStatus.QUALIFIED);
+                candidate.setFinalScore(restoreFinalScoreForRound(candidate.getId(), prevRound, schedule.getPanelId()));
+            }
             candidateRepository.save(candidate);
             cancelled++;
         }
@@ -429,6 +470,30 @@ public class InterviewSchedulingService {
             }
         }
         return cancelled;
+    }
+
+    /** Recompute the average final score for a completed round (after cancelling a later invite). */
+    private java.math.BigDecimal restoreFinalScoreForRound(UUID candidateId, int round, UUID panelId) {
+        List<PanelMemberScoreEntity> scores = panelMemberScoreRepository.findByCandidateIdAndRound(candidateId, round);
+        if (scores == null || scores.isEmpty()) {
+            return null;
+        }
+        List<UUID> panelMemberIds = panelId == null
+                ? List.of()
+                : interviewPanelMemberRepository.findByPanelId(panelId).stream()
+                        .map(InterviewPanelMemberEntity::getUserId)
+                        .toList();
+        List<PanelMemberScoreEntity> relevant = panelMemberIds.isEmpty()
+                ? scores
+                : scores.stream().filter(s -> panelMemberIds.contains(s.getPanelMemberId())).toList();
+        if (relevant.isEmpty()) {
+            return null;
+        }
+        java.math.BigDecimal sum = relevant.stream()
+                .map(PanelMemberScoreEntity::getScore)
+                .filter(Objects::nonNull)
+                .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
+        return sum.divide(java.math.BigDecimal.valueOf(relevant.size()), 2, java.math.RoundingMode.HALF_UP);
     }
 
     private List<CandidateEntity> loadOrderedCandidates(ScheduleInterviewRequest request) {
@@ -673,7 +738,7 @@ public class InterviewSchedulingService {
         return cleaned;
     }
 
-    private void upsertRoundMeta(UUID candidateId, int round, String roundName, Slot slot) {
+    private void upsertRoundMeta(UUID candidateId, int round, String roundName, Slot slot, InterviewMode mode) {
         InterviewRoundMetaEntity meta = interviewRoundMetaRepository
                 .findByCandidateIdAndRound(candidateId, round)
                 .orElse(InterviewRoundMetaEntity.builder()
@@ -686,6 +751,7 @@ public class InterviewSchedulingService {
         meta.setStartTime(slot.start());
         meta.setEndTime(slot.end());
         meta.setDurationMinutes(slot.duration());
+        meta.setInterviewMode(mode != null ? mode.name() : null);
         interviewRoundMetaRepository.save(meta);
     }
 
@@ -1009,6 +1075,18 @@ public class InterviewSchedulingService {
         String roundName = meta.getRoundName();
         Integer round = meta.getRound() != null ? meta.getRound() : 1;
 
+        String mode = meta.getInterviewMode();
+        if (mode == null || mode.isBlank()) {
+            // Live schedule still on this round — use its mode until meta is backfilled.
+            mode = interviewScheduleRepository.findByCandidateId(meta.getCandidateId())
+                    .filter(s -> Objects.equals(s.getRound() != null ? s.getRound() : 1, round))
+                    .map(s -> s.getInterviewMode() != null ? s.getInterviewMode().name() : null)
+                    .orElse(null);
+        }
+        if (mode == null || mode.isBlank()) {
+            mode = InterviewMode.ONLINE.name();
+        }
+
         return InterviewScheduleListItemDTO.builder()
                 .id(meta.getId())
                 .interviewDate(meta.getInterviewDate())
@@ -1024,6 +1102,7 @@ public class InterviewSchedulingService {
                 .locationName(locationName)
                 .round(round)
                 .roundName(roundName)
+                .interviewMode(mode)
                 .build();
     }
 
@@ -1062,6 +1141,7 @@ public class InterviewSchedulingService {
                 .locationName(locationName)
                 .round(schedule.getRound() != null ? schedule.getRound() : 1)
                 .roundName(schedule.getRoundName())
+                .interviewMode(schedule.getInterviewMode() != null ? schedule.getInterviewMode().name() : null)
                 .build();
     }
 

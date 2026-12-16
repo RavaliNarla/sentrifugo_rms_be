@@ -28,7 +28,7 @@ public interface InterviewRoundMetaRepository extends JpaRepository<InterviewRou
             WHERE m.panelId = :panelId
               AND m.interviewDate >= :from
               AND m.interviewDate <= :to
-            ORDER BY m.interviewDate ASC, m.startTime ASC
+            ORDER BY m.interviewDate DESC, m.startTime DESC
             """)
     Page<InterviewRoundMetaEntity> findByPanelAndDateRange(
             @Param("panelId") UUID panelId,
@@ -41,7 +41,7 @@ public interface InterviewRoundMetaRepository extends JpaRepository<InterviewRou
             WHERE m.panelId IN :panelIds
               AND m.interviewDate >= :from
               AND m.interviewDate <= :to
-            ORDER BY m.interviewDate ASC, m.startTime ASC
+            ORDER BY m.interviewDate DESC, m.startTime DESC
             """)
     Page<InterviewRoundMetaEntity> findByPanelIdsAndDateRange(
             @Param("panelIds") Collection<UUID> panelIds,
