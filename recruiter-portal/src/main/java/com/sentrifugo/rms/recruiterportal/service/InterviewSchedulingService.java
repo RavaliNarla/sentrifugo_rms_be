@@ -4,6 +4,7 @@ import com.sentrifugo.rms.common.exception.CommonException;
 import com.sentrifugo.rms.common.exception.ResourceNotFoundException;
 import com.sentrifugo.rms.common.service.MailService;
 import com.sentrifugo.rms.common.service.NotificationService;
+import com.sentrifugo.rms.common.util.AddressFormat;
 import com.sentrifugo.rms.common.util.IstTime;
 import com.sentrifugo.rms.common.util.SecurityUtils;
 import com.sentrifugo.rms.db.entity.*;
@@ -314,6 +315,8 @@ public class InterviewSchedulingService {
             } else if (request.getInterviewLocationName() != null && !request.getInterviewLocationName().isBlank()) {
                 schedule.setInterviewLocationName(request.getInterviewLocationName().trim());
             }
+            // Plant / non-corporate schedulers often omit location in the payload — backfill from the job plant.
+            ensureScheduleInterviewLocation(candidate, schedule);
             schedule.setInterviewMode(modeDetails.mode());
             schedule.setMeetingLink(modeDetails.meetingLink());
             // Venue/reporting/offline-details no longer collected — interview location name is enough.
@@ -335,9 +338,12 @@ public class InterviewSchedulingService {
             candidate.setFinalScore(null);
             candidateRepository.save(candidate);
 
-            String location = schedule.getInterviewLocationName() != null && !schedule.getInterviewLocationName().isBlank()
-                    ? schedule.getInterviewLocationName()
-                    : resolveLocationName(candidate);
+            // Offline + Any: "Name - Address". Online: name only.
+            String location = resolveInviteLocationLabel(candidate, schedule,
+                    modeDetails.mode() == InterviewMode.OFFLINE
+                            || modeDetails.mode() == InterviewMode.ANY);
+            log.info("Invite location label mode={} candidate={} label={}",
+                    modeDetails.mode(), candidate.getName(), location);
             String positionTitle = resolvePositionTitle(candidate);
             PendingMail mail = buildCandidateInviteEmail(
                     candidate, slot, targetRound, roundName, panel, location, positionTitle, token, reschedule,
@@ -1060,9 +1066,84 @@ public class InterviewSchedulingService {
     }
 
     private String resolveLocationName(CandidateEntity candidate) {
-        return jobPositionRepository.findById(candidate.getPositionId())
-                .map(p -> locationRepository.findById(p.getLocationId()).map(LocationEntity::getName).orElse(null))
+        LocationEntity loc = resolveLocationEntity(candidate, null);
+        return loc != null && loc.getName() != null && !loc.getName().isBlank() ? loc.getName().trim() : null;
+    }
+
+    /** Prefer explicit schedule location; else job position plant. */
+    private LocationEntity resolveLocationEntity(CandidateEntity candidate, InterviewScheduleEntity schedule) {
+        if (schedule != null && schedule.getInterviewLocationId() != null) {
+            LocationEntity byId = locationRepository.findById(schedule.getInterviewLocationId()).orElse(null);
+            if (byId != null) {
+                return byId;
+            }
+        }
+        LocationEntity fromPosition = jobPositionRepository.findById(candidate.getPositionId())
+                .flatMap(p -> p.getLocationId() == null
+                        ? Optional.empty()
+                        : locationRepository.findById(p.getLocationId()))
                 .orElse(null);
+        if (fromPosition != null) {
+            return fromPosition;
+        }
+        String nameHint = schedule != null ? schedule.getInterviewLocationName() : null;
+        if (nameHint == null || nameHint.isBlank()) {
+            return null;
+        }
+        final String key = nameHint.trim();
+        return locationRepository.findAllByOrderByNameAsc().stream()
+                .filter(l -> l.getName() != null && l.getName().equalsIgnoreCase(key))
+                .findFirst()
+                .orElse(null);
+    }
+
+    /** When the FE omits location (plant users), stamp the job plant onto the schedule row. */
+    private void ensureScheduleInterviewLocation(CandidateEntity candidate, InterviewScheduleEntity schedule) {
+        if (schedule.getInterviewLocationId() != null
+                && schedule.getInterviewLocationName() != null
+                && !schedule.getInterviewLocationName().isBlank()) {
+            return;
+        }
+        LocationEntity loc = resolveLocationEntity(candidate, schedule);
+        if (loc == null) {
+            return;
+        }
+        if (schedule.getInterviewLocationId() == null) {
+            schedule.setInterviewLocationId(loc.getId());
+        }
+        if (schedule.getInterviewLocationName() == null || schedule.getInterviewLocationName().isBlank()) {
+            schedule.setInterviewLocationName(loc.getName());
+        }
+    }
+
+    /**
+     * Online invites: location <b>name</b> only.
+     * Offline / Any: {@code Location Name - Address} from {@code common.locations}.
+     */
+    private String resolveInviteLocationLabel(CandidateEntity candidate, InterviewScheduleEntity schedule,
+                                              boolean includeAddress) {
+        LocationEntity loc = resolveLocationEntity(candidate, schedule);
+        String name = null;
+        if (loc != null && loc.getName() != null && !loc.getName().isBlank()) {
+            name = loc.getName().trim();
+        } else if (schedule.getInterviewLocationName() != null && !schedule.getInterviewLocationName().isBlank()) {
+            name = schedule.getInterviewLocationName().trim();
+        }
+        if (!includeAddress) {
+            return name;
+        }
+        if (loc == null) {
+            return name;
+        }
+        String address = AddressFormat.normalize(
+                loc.getAddress() != null ? loc.getAddress().trim() : "");
+        if (address == null || address.isEmpty()) {
+            return name;
+        }
+        if (name == null || name.isBlank()) {
+            return address;
+        }
+        return name + " - " + address;
     }
 
     private String resolvePositionTitle(CandidateEntity candidate) {

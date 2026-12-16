@@ -507,8 +507,10 @@ public class RmsEmailTemplates {
     }
 
     /**
-     * Stage HTML: structural parentheses around an HTML-escaped name so user text like
-     * {@code Tech (L1)} or {@code </li><script>} cannot break markup or look like injection.
+     * Interview Details list — Dec-2026 client drafts + Plant_10 Any:
+     * Online: Stage, Date, Time, Location (name), Teams link (no Mode line).
+     * Offline: Stage, Date, Time, Mode, Location as {@code Name - Address} (no Teams link).
+     * Any: Mode, Location as {@code Name - Address}, Teams link.
      */
     private String interviewDetailsListHtml(int round, String roundName, LocalDate date, String timeLabel,
                                             String location, String interviewMode, String meetingLink) {
@@ -516,18 +518,27 @@ public class RmsEmailTemplates {
         if (roundName != null && !roundName.isBlank()) {
             stageHtml = stageHtml + " (" + esc(roundName) + ")";
         }
-        String modeRaw = interviewMode != null ? interviewMode.trim().toUpperCase() : "ONLINE";
+        String modeRaw = interviewMode != null
+                ? interviewMode.trim().toUpperCase(java.util.Locale.ROOT)
+                : "ONLINE";
         boolean offline = "OFFLINE".equals(modeRaw);
         boolean any = "ANY".equals(modeRaw);
-        String modeLabel = offline ? "Offline (In person)"
-                : any ? "Any (Online or in person)"
-                : "Online (Virtual)";
         StringBuilder extra = new StringBuilder();
-        extra.append("<li><b>Mode of Interview:</b> ").append(modeLabel).append("</li>");
-        // Join link for Online and Any only — not Offline.
         if (offline) {
-            extra.append("<li><b>Interview link to join:</b> Not applicable (offline interview)</li>");
+            // Client offline draft: Mode + Name-Address; no join link.
+            extra.append("<li><b>Mode of Interview:</b> In-Person / Offline Interview</li>");
+            extra.append("<li><b>Interview Location:</b> ").append(esc(nz(location))).append("</li>");
+        } else if (any) {
+            // Any: Mode + Name-Address + Teams link (same location shape as Offline).
+            extra.append("<li><b>Mode of Interview:</b> Any (Online or in person)</li>");
+            extra.append("<li><b>Interview Location:</b> ").append(esc(nz(location))).append("</li>");
+            String linkHtml = notBlank(meetingLink)
+                    ? "<a href=\"" + escAttr(meetingLink.trim()) + "\" style=\"color:#1b5e3b;font-weight:600;\">Join Microsoft Teams meeting</a>"
+                    : "-";
+            extra.append("<li><b>Interview link to join:</b> ").append(linkHtml).append("</li>");
         } else {
+            // Online: name + Teams link (no Mode line).
+            extra.append("<li><b>Interview Location:</b> ").append(esc(nz(location))).append("</li>");
             String linkHtml = notBlank(meetingLink)
                     ? "<a href=\"" + escAttr(meetingLink.trim()) + "\" style=\"color:#1b5e3b;font-weight:600;\">Join Microsoft Teams meeting</a>"
                     : "-";
@@ -538,7 +549,6 @@ public class RmsEmailTemplates {
                 + "<li><b>Stage:</b> " + stageHtml + "</li>"
                 + "<li><b>Date:</b> " + IstTime.formatDate(date) + "</li>"
                 + "<li><b>Time:</b> " + esc(timeLabel) + "</li>"
-                + "<li><b>Interview Location:</b> " + esc(nz(location)) + "</li>"
                 + extra
                 + "</ul>";
     }
@@ -560,10 +570,13 @@ public class RmsEmailTemplates {
     }
 
     private String interviewPrepAndConfirm(boolean offline) {
-        String prep = offline
-                ? "To ensure a smooth start, please arrive at the venue by the reporting time listed above. "
-                + "We also request that you dress in professional attire for the interview."
-                : "To ensure a smooth start, please login 5 minutes prior to your scheduled interview time. "
+        // Offline draft (Dec-2026): venue 10 minutes prior. Online: login 5 minutes + attire.
+        // Accept/Decline confirm line kept for all modes (product — not in paper offline draft).
+        if (offline) {
+            return p(bold("Please be available at the venue 10 minutes prior to the scheduled time."))
+                    + p("Please confirm your availability by clicking one of the response buttons below so your decision is recorded in our system:");
+        }
+        String prep = "To ensure a smooth start, please login 5 minutes prior to your scheduled interview time. "
                 + "We also request that you dress in professional attire for the interview.";
         return p(bold(prep))
                 + p("Please confirm your availability by clicking one of the response buttons below so your decision is recorded in our system:");

@@ -148,7 +148,18 @@ public class SchemaConstraintFixer implements CommandLineRunner {
                         OR btrim(interview_mode) = ''
                         OR upper(btrim(interview_mode)) NOT IN ('ONLINE', 'OFFLINE', 'ANY')
                     """);
-            log.info("Ensured recruitment.interview_schedule Plant_10 mode columns");
+            // Older DBs only allowed ONLINE/OFFLINE — widen CHECK so ANY schedules succeed.
+            jdbcTemplate.execute("""
+                    ALTER TABLE recruitment.interview_schedule
+                    DROP CONSTRAINT IF EXISTS interview_schedule_interview_mode_check
+                    """);
+            jdbcTemplate.execute("""
+                    ALTER TABLE recruitment.interview_schedule
+                    ADD CONSTRAINT interview_schedule_interview_mode_check
+                    CHECK (interview_mode IS NULL
+                       OR upper(btrim(interview_mode)) IN ('ONLINE', 'OFFLINE', 'ANY'))
+                    """);
+            log.info("Ensured recruitment.interview_schedule Plant_10 mode columns + ANY check");
         } catch (Exception e) {
             log.warn("Could not ensure interview_schedule mode columns: {}", e.getMessage());
         }

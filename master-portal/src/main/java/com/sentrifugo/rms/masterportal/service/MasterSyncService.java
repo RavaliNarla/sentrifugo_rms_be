@@ -1,6 +1,7 @@
 package com.sentrifugo.rms.masterportal.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.sentrifugo.rms.common.util.AddressFormat;
 import com.sentrifugo.rms.common.util.MasterCodeUtil;
 import com.sentrifugo.rms.db.entity.DepartmentEntity;
 import com.sentrifugo.rms.db.entity.LocationEntity;
@@ -221,7 +222,7 @@ public class MasterSyncService {
             seen.add(hrmsId);
             String address = formatAddress(row.get("address"));
             if (blank(address)) {
-                address = text(row, "address");
+                address = AddressFormat.normalize(text(row, "address"));
             }
             String preferred = text(row, "emp_code_prefix", "empCodePrefix");
             String addressFinal = address;
@@ -405,13 +406,13 @@ public class MasterSyncService {
         return n.asBoolean(true);
     }
 
-    /** Readable order: line1, line2, location/area, city, state, zip, country. */
+    /** Readable order: line1, line2, location/area, city, state - zip (no country). */
     private static String formatAddress(JsonNode address) {
         if (address == null || address.isNull() || address.isMissingNode()) {
             return null;
         }
         if (address.isTextual()) {
-            return address.asText();
+            return AddressFormat.normalize(address.asText());
         }
         if (!address.isObject()) {
             return null;
@@ -422,9 +423,15 @@ public class MasterSyncService {
         appendAddressPart(sb, text(address, "location", "area", "locality"));
         appendAddressPart(sb, text(address, "city"));
         appendAddressPart(sb, text(address, "state", "stateName"));
-        appendAddressPart(sb, text(address, "zip_code", "zipCode", "pincode", "postalCode", "pin_code"));
-        appendAddressPart(sb, text(address, "country"));
-        return sb.length() == 0 ? null : sb.toString();
+        String zip = text(address, "zip_code", "zipCode", "pincode", "postalCode", "pin_code");
+        if (!blank(zip)) {
+            if (sb.length() > 0) {
+                sb.append(" - ");
+            }
+            sb.append(zip.trim());
+        }
+        // Do not append HRMS country — Admin Locations + invite emails show address without it.
+        return sb.length() == 0 ? null : AddressFormat.normalize(sb.toString());
     }
 
     private static void appendAddressPart(StringBuilder sb, String value) {

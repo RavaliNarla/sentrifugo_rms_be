@@ -240,7 +240,17 @@ public class SchemaConstraintFixer implements CommandLineRunner {
                         OR btrim(interview_mode) = ''
                         OR upper(btrim(interview_mode)) NOT IN ('ONLINE', 'OFFLINE', 'ANY')
                     """);
-            log.info("Ensured interview_schedule interview_location + Plant_10 mode columns");
+            jdbcTemplate.execute("""
+                    ALTER TABLE recruitment.interview_schedule
+                    DROP CONSTRAINT IF EXISTS interview_schedule_interview_mode_check
+                    """);
+            jdbcTemplate.execute("""
+                    ALTER TABLE recruitment.interview_schedule
+                    ADD CONSTRAINT interview_schedule_interview_mode_check
+                    CHECK (interview_mode IS NULL
+                       OR upper(btrim(interview_mode)) IN ('ONLINE', 'OFFLINE', 'ANY'))
+                    """);
+            log.info("Ensured interview_schedule interview_location + Plant_10 mode columns + ANY check");
         } catch (Exception e) {
             log.warn("Could not ensure interview_location/mode columns: {}", e.getMessage());
         }
@@ -302,6 +312,24 @@ public class SchemaConstraintFixer implements CommandLineRunner {
             jdbcTemplate.execute("ALTER TABLE common.departments ALTER COLUMN code TYPE varchar(64)");
             jdbcTemplate.execute("ALTER TABLE common.locations ALTER COLUMN code TYPE varchar(64)");
             jdbcTemplate.execute("ALTER TABLE common.locations ALTER COLUMN state_id DROP NOT NULL");
+            // Drop trailing ", Country" after a postal-code segment (HRMS used to join country into address).
+            int stripped = jdbcTemplate.update("""
+                    UPDATE common.locations
+                       SET address = regexp_replace(btrim(address), ',\\s*[^,0-9]+\\s*$', '')
+                     WHERE address ~ ',\\s*[0-9][^,]*,\\s*[^,0-9]+\\s*$'
+                    """);
+            if (stripped > 0) {
+                log.info("Stripped trailing country from {} location address(es)", stripped);
+            }
+            // Prefer "state - pincode" over "state, pincode".
+            int hyphenated = jdbcTemplate.update("""
+                    UPDATE common.locations
+                       SET address = regexp_replace(btrim(address), ',\\s*(\\d[\\d\\s-]*)\\s*$', ' - \\1')
+                     WHERE address ~ ',\\s*\\d[\\d\\s-]*\\s*$'
+                    """);
+            if (hyphenated > 0) {
+                log.info("Normalized postal separator on {} location address(es)", hyphenated);
+            }
             jdbcTemplate.execute("""
                     CREATE UNIQUE INDEX IF NOT EXISTS uq_departments_hrms_id
                     ON common.departments (hrms_id) WHERE hrms_id IS NOT NULL

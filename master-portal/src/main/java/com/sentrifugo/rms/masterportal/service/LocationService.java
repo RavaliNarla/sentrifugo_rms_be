@@ -1,6 +1,7 @@
 package com.sentrifugo.rms.masterportal.service;
 
 import com.sentrifugo.rms.common.exception.CommonException;
+import com.sentrifugo.rms.common.util.AddressFormat;
 import com.sentrifugo.rms.common.util.LocationScope;
 import com.sentrifugo.rms.common.util.SecurityUtils;
 import com.sentrifugo.rms.db.entity.LocationEntity;
@@ -103,7 +104,7 @@ public class LocationService {
                 .code(entity.getCode())
                 .stateId(entity.getStateId())
                 .stateName(stateName)
-                .address(entity.getAddress())
+                .address(AddressFormat.normalize(entity.getAddress()))
                 .build();
     }
 }
