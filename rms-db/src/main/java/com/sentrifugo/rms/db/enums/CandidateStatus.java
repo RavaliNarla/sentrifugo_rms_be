@@ -17,8 +17,19 @@ public enum CandidateStatus {
     DECLINED,
     QUALIFIED,
     DISQUALIFIED,
-    /** Interview Pool: pushed to HRMS onboarding (pre-compensation). */
+    /**
+     * Legacy (P_19 interview-stage push). No longer set; CHECK kept + startup backfill → QUALIFIED.
+     * Offer-pool onboarding uses {@code OfferStatus.SENT_TO_ONBOARDING} instead.
+     */
     SENT_TO_ONBOARDING,
+    /** Screening Pool — document invite emailed; awaiting candidate upload. */
+    DOCUMENT_INVITATION_SENT,
+    /** Screening Pool — candidate submitted required docs (editable until approve/reject). */
+    DOCUMENTS_SUBMITTED,
+    /** Screening Pool — recruiter rejected docs (terminal, view-only). */
+    DOCUMENTS_REJECTED,
+    /** Screening Pool — recruiter approved docs; eligible for Compensation. */
+    DOCUMENTS_APPROVED,
     COMPENSATION_PENDING,
     /** Compensation details saved; eligible to move to Offer Pool. */
     COMPENSATION_SUBMITTED,

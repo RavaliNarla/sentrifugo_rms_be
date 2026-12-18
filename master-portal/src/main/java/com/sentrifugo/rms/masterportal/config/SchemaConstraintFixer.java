@@ -50,11 +50,20 @@ public class SchemaConstraintFixer implements CommandLineRunner {
                     ALTER TABLE recruitment.candidates ADD CONSTRAINT candidates_status_check CHECK (
                       status::text = ANY (ARRAY[
                         'RESUME_PENDING','DRAFT','ADDED','SHORTLISTED','REJECTED','ON_HOLD','INVITE_SENT','SCHEDULED','DECLINED',
-                        'QUALIFIED','DISQUALIFIED','SENT_TO_ONBOARDING','COMPENSATION_PENDING','COMPENSATION_SUBMITTED','MOVED_TO_OFFER'
+                        'QUALIFIED','DISQUALIFIED','SENT_TO_ONBOARDING',
+                        'DOCUMENT_INVITATION_SENT','DOCUMENTS_SUBMITTED','DOCUMENTS_REJECTED','DOCUMENTS_APPROVED',
+                        'COMPENSATION_PENDING','COMPENSATION_SUBMITTED','MOVED_TO_OFFER'
                       ]::text[])
                     )
                     """);
-            log.info("Ensured recruitment.candidates_status_check includes SENT_TO_ONBOARDING");
+            log.info("Ensured recruitment.candidates_status_check includes DOCUMENT_* screening statuses");
+            // Undo P_19 interview-stage push (same as recruiter fixer). Offer onboarding stays on offers.
+            int reverted = jdbcTemplate.update(
+                    "UPDATE recruitment.candidates SET status = 'QUALIFIED' WHERE status = 'SENT_TO_ONBOARDING'");
+            if (reverted > 0) {
+                log.info("Reverted {} candidate(s) SENT_TO_ONBOARDING → QUALIFIED (onboarding is Offer Pool again)",
+                        reverted);
+            }
         } catch (Exception e) {
             log.warn("Could not refresh candidates_status_check: {}", e.getMessage());
         } finally {
@@ -397,30 +406,11 @@ public class SchemaConstraintFixer implements CommandLineRunner {
                     ALTER TABLE recruitment.job_positions
                       ADD COLUMN IF NOT EXISTS qualification_groups text
                     """);
-            // Plant_01/08: one-time — while legacy edu/spec/cert columns exist, force every
-            // position to one group / 10th / SSC, then drop those columns. Later startups
-            // only fill blank qualification_groups (never overwrite edited JSON).
+            // Plant_01/08: ensure qualification_groups exists and fill blanks only.
+            // Do NOT drop legacy edu/spec/cert columns — VM Dec-8 jars still SELECT them;
+            // dropping them on shared Azure rms_dev_integrated broke Job Postings / Candidate Mgmt.
             final String tenthGroupsJson =
                     "[{\"educations\":[{\"educationQualificationId\":\"29a6ca74-9afc-4ff3-a0df-30df09d3bcc9\",\"specializationIds\":[],\"certificationIds\":[]}]}]";
-            Boolean hasLegacyEdu = jdbcTemplate.queryForObject("""
-                    SELECT EXISTS (
-                      SELECT 1 FROM information_schema.columns
-                       WHERE table_schema = 'recruitment'
-                         AND table_name = 'job_positions'
-                         AND column_name = 'education_qualification_id'
-                    )
-                    """, Boolean.class);
-            if (Boolean.TRUE.equals(hasLegacyEdu)) {
-                jdbcTemplate.update(
-                        "UPDATE recruitment.job_positions SET qualification_groups = ?",
-                        tenthGroupsJson);
-                jdbcTemplate.execute("""
-                        ALTER TABLE recruitment.job_positions
-                          DROP COLUMN IF EXISTS education_qualification_id,
-                          DROP COLUMN IF EXISTS specialization_id,
-                          DROP COLUMN IF EXISTS certification_id
-                        """);
-            }
             jdbcTemplate.update("""
                     UPDATE recruitment.job_positions
                        SET qualification_groups = ?

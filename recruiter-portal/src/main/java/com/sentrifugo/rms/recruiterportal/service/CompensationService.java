@@ -28,18 +28,21 @@ public class CompensationService {
 
     private final CandidateRepository candidateRepository;
     private final PlantDataAccess plantDataAccess;
+    private final ScreeningPoolService screeningPoolService;
 
     @Transactional
     public void moveToCompensation(List<UUID> candidateIds) {
         List<CandidateEntity> candidates = candidateRepository.findByIdIn(candidateIds);
         for (CandidateEntity candidate : candidates) {
-            if (candidate.getStatus() != CandidateStatus.SENT_TO_ONBOARDING) {
+            CandidateStatus status = candidate.getStatus();
+            if (status != CandidateStatus.QUALIFIED && status != CandidateStatus.DOCUMENTS_APPROVED) {
                 throw new CommonException("Candidate '" + candidate.getName()
-                        + "' must be SENT TO ONBOARDING before moving to Compensation Management.");
+                        + "' must be QUALIFIED or DOCUMENTS APPROVED to move to Compensation Management.");
             }
             candidate.setStatus(CandidateStatus.COMPENSATION_PENDING);
         }
         candidateRepository.saveAll(candidates);
+        screeningPoolService.markMovedFurther(candidateIds);
     }
 
     @Transactional

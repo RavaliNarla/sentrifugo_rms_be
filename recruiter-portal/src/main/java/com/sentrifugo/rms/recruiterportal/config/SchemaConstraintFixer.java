@@ -41,11 +41,21 @@ public class SchemaConstraintFixer implements CommandLineRunner {
                     ALTER TABLE recruitment.candidates ADD CONSTRAINT candidates_status_check CHECK (
                       status::text = ANY (ARRAY[
                         'RESUME_PENDING','DRAFT','ADDED','SHORTLISTED','REJECTED','ON_HOLD','INVITE_SENT','SCHEDULED','DECLINED',
-                        'QUALIFIED','DISQUALIFIED','SENT_TO_ONBOARDING','COMPENSATION_PENDING','COMPENSATION_SUBMITTED','MOVED_TO_OFFER'
+                        'QUALIFIED','DISQUALIFIED','SENT_TO_ONBOARDING',
+                        'DOCUMENT_INVITATION_SENT','DOCUMENTS_SUBMITTED','DOCUMENTS_REJECTED','DOCUMENTS_APPROVED',
+                        'COMPENSATION_PENDING','COMPENSATION_SUBMITTED','MOVED_TO_OFFER'
                       ]::text[])
                     )
                     """);
-            log.info("Ensured recruitment.candidates_status_check includes SENT_TO_ONBOARDING");
+            log.info("Ensured recruitment.candidates_status_check includes DOCUMENT_* screening statuses");
+            // Undo P_19 interview-stage push: candidate SENT_TO_ONBOARDING belonged only to that flow.
+            // Offer-pool onboarding uses candidate_offers.status (kept). Return those rows to QUALIFIED.
+            int reverted = jdbcTemplate.update(
+                    "UPDATE recruitment.candidates SET status = 'QUALIFIED' WHERE status = 'SENT_TO_ONBOARDING'");
+            if (reverted > 0) {
+                log.info("Reverted {} candidate(s) SENT_TO_ONBOARDING → QUALIFIED (onboarding is Offer Pool again)",
+                        reverted);
+            }
         } catch (Exception e) {
             log.warn("Could not refresh candidates_status_check: {}", e.getMessage());
         } finally {
@@ -339,6 +349,61 @@ public class SchemaConstraintFixer implements CommandLineRunner {
             log.info("Ensured job_requisitions_status_check includes L3");
         } catch (Exception e) {
             log.warn("Could not refresh job_requisitions_status_check: {}", e.getMessage());
+        }
+
+        ensureScreeningTables();
+    }
+
+    /** Screening Pool document packs (Hibernate ddl-auto also creates; IF NOT EXISTS is safe). */
+    private void ensureScreeningTables() {
+        try {
+            jdbcTemplate.execute("""
+                    CREATE TABLE IF NOT EXISTS recruitment.candidate_screening_packs (
+                      id uuid PRIMARY KEY,
+                      candidate_id uuid NOT NULL UNIQUE,
+                      position_id uuid NOT NULL,
+                      access_token uuid NOT NULL UNIQUE,
+                      access_code_hash varchar(200) NOT NULL,
+                      requirements_json text NOT NULL,
+                      still_employed boolean,
+                      review_locked boolean NOT NULL DEFAULT false,
+                      moved_further boolean NOT NULL DEFAULT false,
+                      invited_at timestamp NOT NULL,
+                      submitted_at timestamp,
+                      reviewed_at timestamp,
+                      reviewed_by uuid,
+                      session_token uuid,
+                      session_expires_at timestamp,
+                      created_by uuid,
+                      modified_by uuid,
+                      created_date timestamp,
+                      modified_date timestamp,
+                      is_active boolean DEFAULT true
+                    )
+                    """);
+            jdbcTemplate.execute("""
+                    CREATE TABLE IF NOT EXISTS recruitment.candidate_screening_documents (
+                      id uuid PRIMARY KEY,
+                      pack_id uuid NOT NULL,
+                      doc_key varchar(64) NOT NULL,
+                      slot_index integer NOT NULL DEFAULT 0,
+                      blob_url varchar(1000) NOT NULL,
+                      original_filename varchar(500),
+                      uploaded_at timestamp NOT NULL,
+                      created_by uuid,
+                      modified_by uuid,
+                      created_date timestamp,
+                      modified_date timestamp,
+                      is_active boolean DEFAULT true
+                    )
+                    """);
+            jdbcTemplate.execute("""
+                    CREATE INDEX IF NOT EXISTS ix_screening_docs_pack
+                    ON recruitment.candidate_screening_documents (pack_id)
+                    """);
+            log.info("Ensured recruitment.candidate_screening_packs / documents tables");
+        } catch (Exception e) {
+            log.warn("Could not ensure screening tables: {}", e.getMessage());
         }
     }
 }

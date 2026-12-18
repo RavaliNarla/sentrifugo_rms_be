@@ -47,8 +47,7 @@ public class HrmsOnboardingPushService {
     private final FileStorageService fileStorageService;
 
     /**
-     * Legacy offer-pool path: uses the offer's joining date.
-     * Prefer {@link #pushCandidate(UUID, LocalDate, String)} from Interview Pool (P_19).
+     * Offer Pool path after ACCEPTED: uses the offer's joining date (set at Generate — not today).
      */
     public String pushOfferAccepted(UUID offerId, String hrmsAuthorization) {
         CandidateOfferEntity offer = candidateOfferRepository.findById(offerId)
@@ -58,7 +57,7 @@ public class HrmsOnboardingPushService {
 
     /**
      * Uploads resume then creates onboarding. Returns HRMS onboarding id.
-     * {@code joiningDate} should be today when called from Interview Pool (HRMS can revise later).
+     * {@code joiningDate} comes from the accepted offer (required).
      */
     public String pushCandidate(UUID candidateId, LocalDate joiningDate, String hrmsAuthorization) {
         if (hrmsAuthorization == null || hrmsAuthorization.isBlank()) {

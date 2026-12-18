@@ -22,7 +22,7 @@ public class CompensationController {
 
     private final CompensationService compensationService;
 
-    @Operation(summary = "Move SENT_TO_ONBOARDING candidates into Compensation Management")
+    @Operation(summary = "Move QUALIFIED candidates into Compensation Management")
     @PostMapping("/move-in")
     public ResponseEntity<ApiResponse<Void>> moveIn(@RequestBody List<UUID> candidateIds) {
         compensationService.moveToCompensation(candidateIds);

@@ -507,10 +507,11 @@ public class RmsEmailTemplates {
     }
 
     /**
-     * Interview Details list — Dec-2026 client drafts + Plant_10 Any:
-     * Online: Stage, Date, Time, Location (name), Teams link (no Mode line).
-     * Offline: Stage, Date, Time, Mode, Location as {@code Name - Address} (no Teams link).
+     * Interview Details list — Dec-2026 client drafts + Plant_10 Any + Mode for all modes:
+     * Online: Mode, Location (name), Teams link.
+     * Offline: Mode, Location as {@code Name - Address} (no Teams link).
      * Any: Mode, Location as {@code Name - Address}, Teams link.
+     * Same helper for Round 1 / Round 2+ / reschedule.
      */
     private String interviewDetailsListHtml(int round, String roundName, LocalDate date, String timeLabel,
                                             String location, String interviewMode, String meetingLink) {
@@ -537,7 +538,8 @@ public class RmsEmailTemplates {
                     : "-";
             extra.append("<li><b>Interview link to join:</b> ").append(linkHtml).append("</li>");
         } else {
-            // Online: name + Teams link (no Mode line).
+            // Online: Mode + name + Teams link (Mode added for parity with Offline/Any).
+            extra.append("<li><b>Mode of Interview:</b> Online Interview</li>");
             extra.append("<li><b>Interview Location:</b> ").append(esc(nz(location))).append("</li>");
             String linkHtml = notBlank(meetingLink)
                     ? "<a href=\"" + escAttr(meetingLink.trim()) + "\" style=\"color:#1b5e3b;font-weight:600;\">Join Microsoft Teams meeting</a>"
@@ -589,6 +591,37 @@ public class RmsEmailTemplates {
                 + "Opening or adding it does <b>not</b> confirm your response. "
                 + "Use the Accept / Decline buttons in this email to record your decision in our system."
                 + "</p></div>";
+    }
+
+    /** Screening Pool — invite candidate to upload documents via public portal + Access Code. */
+    public BuiltEmail documentSubmissionInvite(String candidateName, String accessCode, String portalUrl) {
+        String subject = sanitizeHeader("Document submission request – " + companyName);
+        String body = p("Dear " + bold(esc(nz(candidateName))) + ",")
+                + p("Thank you for progressing through our interview process. Please submit the documents "
+                        + "requested by our recruitment team using the secure link below.")
+                + "<div style='background:#f0f7f2;border:1px solid #c5ddd0;border-radius:6px;padding:14px 16px;margin:16px 0;'>"
+                + "<p style='margin:0 0 8px;font-size:13px;color:#14532d;'><b>Your Access Code</b></p>"
+                + "<p style='margin:0;font-size:20px;letter-spacing:1px;font-weight:700;color:#14532d;font-family:Consolas,Menlo,monospace;'>"
+                + esc(accessCode) + "</p>"
+                + "<p style='margin:10px 0 0;font-size:12px;color:#4b5563;'>Enter this code on the document page after opening the link. "
+                + "Do not share it with others.</p>"
+                + "</div>"
+                + p("Click the button below to open the document submission page:")
+                + singleActionButton(portalUrl, "Submit Documents", "#1b7a3d")
+                + p("If the button does not work, copy and paste this address into your browser:<br/>"
+                        + "<span style='word-break:break-all;color:#14532d;'>" + esc(portalUrl) + "</span>")
+                + signOff();
+        return new BuiltEmail(subject, frame("Document Submission", body));
+    }
+
+    private String singleActionButton(String url, String label, String color) {
+        // Table-wrapped anchor — reliable across common mail clients.
+        return "<table role='presentation' cellspacing='0' cellpadding='0' border='0' style='margin:20px 0;'>"
+                + "<tr><td align='center' bgcolor='" + color + "' style='border-radius:4px;'>"
+                + "<a href='" + esc(url) + "' style='background:" + color
+                + ";color:#ffffff;padding:12px 28px;text-decoration:none;border-radius:4px;"
+                + "display:inline-block;font-weight:bold;font-size:14px;'>" + esc(label) + "</a>"
+                + "</td></tr></table>";
     }
 
     private String actionButtons(String primaryUrl, String primaryLabel, String primaryColor,
