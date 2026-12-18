@@ -17,6 +17,7 @@ public class ScreeningPoolRowDTO {
     private String candidateName;
     private String email;
     private String phone;
+    private String photoUrl;
     /** Current candidate.status (DOCUMENT_* or later COMPENSATION_* etc.). */
     private String status;
     private Boolean reviewLocked;

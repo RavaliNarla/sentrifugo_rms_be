@@ -93,7 +93,7 @@
   .topbar-right { display: flex; align-items: center; }
 
   /* ── Generic ───────────────────────────────────────────── */
-  .page { max-width: 1180px; margin: 0 auto; padding: 32px 28px 120px; }
+  .page { max-width: 1320px; margin: 0 auto; padding: 38px 36px 120px; }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -184,15 +184,22 @@
   .field-help { color: var(--muted); font-size: 12px; margin-top: 14px; display: flex; gap: 8px; align-items: flex-start; }
 
   /* ── Workspace ─────────────────────────────────────────── */
-  .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 22px; flex-wrap: wrap; }
-  .head h1 { font-size: 26px; letter-spacing: -.025em; margin: 0 0 4px; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 28px; flex-wrap: wrap; }
+  .head h1 { font-size: 26px; letter-spacing: -.025em; margin: 0 0 6px; }
   .head p { color: var(--text-2); margin: 0; }
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 22px; }
-  .stat { padding: 16px 18px; display: flex; gap: 14px; align-items: center; }
+  .head-who {
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px 16px 10px 12px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; box-shadow: var(--shadow-sm);
+  }
+  .head-who .avatar { width: 38px; height: 38px; font-size: 13px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-bottom: 28px; }
+  .stat { padding: 18px 20px; display: flex; gap: 14px; align-items: center; }
   .stat-label { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
   .stat-value { font-size: 21px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
   .stat-sub { font-size: 12px; color: var(--muted); }
-  .banner { display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px; border-radius: var(--radius); margin-bottom: 22px; border: 1px solid; }
+  .banner { display: flex; gap: 14px; align-items: flex-start; padding: 18px 20px; border-radius: var(--radius); margin-bottom: 28px; border: 1px solid; }
   .banner b { display: block; margin-bottom: 2px; }
   .banner p { margin: 0; color: var(--text-2); }
   .banner-green { background: var(--green-50); border-color: var(--green-100); }
@@ -201,17 +208,17 @@
   .banner-violet .tile { background: #fff; color: var(--primary); }
   .banner-rose { background: var(--rose-50); border-color: #fbd0db; }
   .banner-rose .tile { background: #fff; color: var(--rose); }
-  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 22px; align-items: start; }
-  .section { margin-bottom: 18px; overflow: hidden; }
-  .section-head { display: flex; align-items: center; gap: 14px; padding: 18px 20px; border-bottom: 1px solid var(--border); }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 348px; gap: 28px; align-items: start; }
+  .section { margin-bottom: 24px; overflow: hidden; }
+  .section-head { display: flex; align-items: center; gap: 14px; padding: 20px 24px; border-bottom: 1px solid var(--border); }
   .section-head h2 { margin: 0; font-size: 15.5px; letter-spacing: -.01em; }
   .section-head p { margin: 0; color: var(--muted); font-size: 12.5px; }
   .section-head .count { margin-left: auto; }
-  .doc { padding: 16px 20px; border-bottom: 1px solid var(--border); }
+  .doc { padding: 20px 24px; border-bottom: 1px solid var(--border); }
   .doc:last-child { border-bottom: 0; }
-  .doc-top { display: flex; align-items: flex-start; gap: 12px; justify-content: space-between; margin-bottom: 12px; }
+  .doc-top { display: flex; align-items: flex-start; gap: 12px; justify-content: space-between; margin-bottom: 14px; }
   .doc-title { font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .doc-hint { color: var(--muted); font-size: 12.5px; }
+  .doc-hint { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
   .drop {
     display: flex; align-items: center; gap: 14px;
     border: 1.5px dashed var(--border-strong); border-radius: 12px;
@@ -219,12 +226,12 @@
     transition: border-color .15s, background .15s; cursor: pointer; width: 100%; text-align: left; color: inherit;
   }
   .drop:hover, .drop.over { border-color: var(--primary); background: var(--primary-50); }
-  .drop .tile { width: 38px; height: 38px; background: #fff; color: var(--primary); box-shadow: var(--shadow-sm); }
+  .drop .tile { width: 38px; height: 38px; background: #fff; color: var(--primary); box-shadow: var(--shadow-sm); display: grid; place-items: center; }
   .drop b { font-weight: 600; }
   .drop b em { font-style: normal; color: var(--primary-600); }
-  .drop span { display: block; color: var(--muted); font-size: 12px; }
-  .drop.compact { padding: 11px 12px; gap: 10px; }
-  .drop.compact .tile { width: 32px; height: 32px; }
+  .drop > div > span { display: block; color: var(--muted); font-size: 12px; }
+  .drop.compact { padding: 12px 14px; gap: 12px; }
+  .drop.compact .tile { width: 34px; height: 34px; }
   .file {
     display: flex; align-items: center; gap: 12px;
     border: 1px solid var(--border); border-radius: 12px; padding: 10px 10px 10px 12px; background: #fff;
@@ -253,18 +260,18 @@
   .empty-prev { color: var(--muted); font-size: 12.5px; padding: 4px 0 2px; }
 
   /* ── Summary rail ──────────────────────────────────────── */
-  .rail { position: sticky; top: 84px; }
-  .summary { padding: 22px; }
-  .ring-row { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+  .rail { position: sticky; top: 88px; }
+  .summary { padding: 24px; }
+  .ring-row { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
   .ring { position: relative; width: 74px; height: 74px; flex: none; }
   .ring svg { width: 74px; height: 74px; transform: rotate(-90deg); }
-  .ring circle { fill: none; stroke-width: 8; }
-  .ring .track { stroke: #eef0f5; }
-  .ring .bar { stroke: url(#ringGrad); stroke-linecap: round; transition: stroke-dashoffset .4s ease; }
+  .ring circle { fill: none; stroke-width: 7; }
+  .ring .track { stroke: #ebedf5; }
+  .ring .bar { stroke: var(--primary-600); stroke-linecap: round; transition: stroke-dashoffset .35s ease; }
   .ring-text { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 800; font-size: 16px; letter-spacing: -.02em; }
   .summary h3 { margin: 0; font-size: 15px; }
   .summary .sub { color: var(--muted); font-size: 12.5px; }
-  .checklist { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 8px; max-height: 300px; overflow: auto; }
+  .checklist { list-style: none; margin: 0 0 20px; padding: 0; display: grid; gap: 10px; max-height: 320px; overflow: auto; }
   .checklist li { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-2); }
   .check { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; flex: none; border: 1.5px solid var(--border-strong); background: #fff; }
   .check.done { background: var(--green); border-color: var(--green); color: #fff; }
@@ -359,9 +366,10 @@
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
-    <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#6d5dfc" />
-      <stop offset="100%" stop-color="#15a34a" />
+    <linearGradient id="ringGloss" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8b80ff" />
+      <stop offset="48%" stop-color="#5a49ee" />
+      <stop offset="100%" stop-color="#4338ca" />
     </linearGradient>
   </defs>
 </svg>
@@ -393,7 +401,7 @@
 
   var API = window.location.origin + window.location.pathname.replace(/\/+$/, "");
   var SESSION_KEY = "screeningSession:" + API.split("/").pop();
-  var MAX_BYTES = 10 * 1024 * 1024;
+  var MAX_BYTES = 3 * 1024 * 1024;
   var ALLOWED = ["pdf", "jpg", "jpeg", "png", "doc", "docx"];
   var KEYS = {
     OFFER: "OFFER_APPOINTMENT_LETTER", PAYSLIP: "PAYSLIP", FORM16: "FORM16_ANNUAL_INCOME",
@@ -589,12 +597,12 @@
     $app.innerHTML =
       '<div class="center-wrap"><div class="card gate">' +
         '<aside class="gate-aside">' +
-          '<div class="eyebrow">Pre-offer verification</div>' +
+          '<div class="eyebrow">Document verification</div>' +
           "<h2>Share your documents securely</h2>" +
-          "<p>Upload everything the recruiter asked for in one go. Nothing is sent until you press Submit.</p>" +
+          "<p>Enter the Access Code from your invitation email to open your document checklist.</p>" +
           '<ol class="steps">' +
             '<li><span class="step-no">1</span><div><b>Verify it\'s you</b><span>Enter the Access Code from your email</span></div></li>' +
-            '<li><span class="step-no">2</span><div><b>Add your documents</b><span>PDF, JPG, PNG, DOC or DOCX · up to 10 MB each</span></div></li>' +
+            '<li><span class="step-no">2</span><div><b>Add your documents</b><span>PDF, JPG, PNG, DOC or DOCX · up to 3 MB each</span></div></li>' +
             '<li><span class="step-no">3</span><div><b>Review &amp; submit</b><span>Preview every file before you send it</span></div></li>' +
           "</ol>" +
           '<div class="gate-foot">' + icon("shield", "sm") + "Your files are only shared with the hiring team.</div>" +
@@ -613,7 +621,7 @@
             '<div class="field-error" id="codeError">' + esc(errorMsg || "") + "</div>" +
             '<button class="btn btn-primary btn-lg btn-block" id="unlockBtn" type="submit">Continue ' + icon("right", "sm") + "</button>" +
           "</form>" +
-          '<div class="field-help">' + icon("info", "sm") + "<span>The code is case-sensitive. Copy it exactly as shown in the email.</span></div>" +
+          '<div class="field-help">' + icon("info", "sm") + "<span>The code is case-sensitive.</span></div>" +
         "</section>" +
       "</div></div>";
 
@@ -758,7 +766,8 @@
 
     var html = '<div class="page">';
     html += '<div class="head"><div><h1>Hi ' + esc(firstName) + ", let's get your documents in</h1>" +
-      "<p>Add each file below, preview it, then submit everything together. Nothing is uploaded until you press Submit.</p></div></div>";
+      "<p>Upload everything the recruiter asked for in one go. Nothing is sent until you press Submit.</p></div>" +
+      '<div class="head-who"><div class="avatar">' + esc(initials(d.candidateName)) + '</div><div><div class="who-name">' + esc(d.candidateName) + '</div><div class="who-mail">' + esc(d.email || "") + "</div></div></div></div>";
 
     html += banner(d, locked, submitted);
 
@@ -766,7 +775,7 @@
       stat("violet", "file", "Required", total, "documents asked") +
       stat("green", "check", "Ready", done, "added so far") +
       stat("amber", "clock", "Remaining", remaining, remaining ? "still to add" : "all set") +
-      stat("sky", "upload", "File limit", "10 MB", "PDF · JPG · PNG · DOC") +
+      stat("sky", "upload", "File limit", "3 MB", "PDF · JPG · PNG · DOC") +
       "</div>";
 
     html += '<div class="layout"><div>';
@@ -813,10 +822,10 @@
   }
 
   function ring(pct, done, total) {
-    var r = 33, c = 2 * Math.PI * r;
+    var r = 32, c = 2 * Math.PI * r, off = (c * (1 - pct / 100)).toFixed(1);
     return '<div class="ring"><svg viewBox="0 0 74 74"><circle class="track" cx="37" cy="37" r="' + r + '"/>' +
-      '<circle class="bar" cx="37" cy="37" r="' + r + '" stroke-dasharray="' + c.toFixed(1) + '" stroke-dashoffset="' + (c * (1 - pct / 100)).toFixed(1) + '"/></svg>' +
-      '<div class="ring-text">' + done + "/" + total + "</div></div>";
+      '<circle class="bar" cx="37" cy="37" r="' + r + '" stroke-dasharray="' + c.toFixed(1) + '" stroke-dashoffset="' + off + '"/>' +
+      '</svg><div class="ring-text">' + done + "/" + total + "</div></div>";
   }
 
   function renderSection(sec, locked) {
@@ -916,7 +925,7 @@
     return '<button type="button" class="drop' + (compact ? " compact" : "") + '" data-action="pick" data-target="' + esc(slotKey) + '">' +
       '<span class="tile">' + icon("upload", compact ? "sm" : "") + "</span>" +
       "<div><b>" + (compact ? "<em>Choose file</em>" : "Drag a file here or <em>browse</em>") + "</b>" +
-      (compact ? "" : "<span>PDF, JPG, PNG, DOC or DOCX · up to 10 MB</span>") + "</div></button>";
+      (compact ? "" : "<span>PDF, JPG, PNG, DOC or DOCX · up to 3 MB</span>") + "</div></button>";
   }
 
   function fileRow(entry, locked, target, caption, removable, compact) {
@@ -989,7 +998,7 @@
 
   function validateLocal(file) {
     if (ALLOWED.indexOf(ext(file.name)) < 0) { toast("Only PDF, JPG, PNG, DOC or DOCX files are accepted."); return false; }
-    if (file.size > MAX_BYTES) { toast("\"" + file.name + "\" is larger than 10 MB. Please choose a smaller file."); return false; }
+    if (file.size > MAX_BYTES) { toast("\"" + file.name + "\" is larger than 3 MB. Please choose a smaller file."); return false; }
     if (file.size === 0) { toast("\"" + file.name + "\" is empty. Please choose another file."); return false; }
     return true;
   }

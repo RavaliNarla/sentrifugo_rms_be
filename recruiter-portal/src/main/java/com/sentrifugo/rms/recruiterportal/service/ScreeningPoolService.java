@@ -61,7 +61,7 @@ public class ScreeningPoolService {
     private static final int SESSION_HOURS = 12;
     /** Candidate link stays open (view-only) for this long after the recruiter's last decision. */
     private static final int LINK_HOURS_AFTER_DECISION = 24;
-    private static final long MAX_FILE_BYTES = 10L * 1024 * 1024;
+    private static final long MAX_FILE_BYTES = 3L * 1024 * 1024;
     private static final int MAX_PREVIOUS_LETTERS = 20;
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of("pdf", "jpg", "jpeg", "png", "doc", "docx");
     private static final String ACCESS_CODE_ALPHABET =
@@ -366,7 +366,7 @@ public class ScreeningPoolService {
         map.put("expired", expired);
         if (!expired) {
             map.put("candidateName", candidate.getName());
-            map.put("email", maskEmail(candidate.getEmail()));
+            map.put("email", candidate.getEmail());
         }
         return map;
     }
@@ -580,7 +580,7 @@ public class ScreeningPoolService {
             throw new CommonException("One of the selected files is missing or empty. Please choose it again.");
         }
         if (file.getSize() > MAX_FILE_BYTES) {
-            throw new CommonException("\"" + safeFilename(file.getOriginalFilename()) + "\" is larger than 10 MB.");
+            throw new CommonException("\"" + safeFilename(file.getOriginalFilename()) + "\" is larger than 3 MB.");
         }
         String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase(Locale.ROOT);
         int dot = name.lastIndexOf('.');
@@ -712,6 +712,7 @@ public class ScreeningPoolService {
                 .candidateName(c.getName())
                 .email(c.getEmail())
                 .phone(c.getPhone())
+                .photoUrl(c.getPhotoUrl())
                 .status(c.getStatus().name())
                 .reviewLocked(pack.getReviewLocked())
                 .movedFurther(pack.getMovedFurther())
