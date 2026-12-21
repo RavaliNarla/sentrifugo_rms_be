@@ -402,6 +402,7 @@ public class ScreeningPoolService {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("candidateName", candidate.getName());
         map.put("email", candidate.getEmail());
+        map.put("hasPhoto", candidate.getPhotoUrl() != null && !candidate.getPhotoUrl().isBlank());
         map.put("status", candidate.getStatus().name());
         map.put("locked", isViewOnly(candidate, pack));
         map.put("stillEmployed", pack.getStillEmployed());
@@ -532,6 +533,15 @@ public class ScreeningPoolService {
         return documentRepository.findById(documentId)
                 .map(CandidateScreeningDocumentEntity::getOriginalFilename)
                 .orElse(null);
+    }
+
+    public Resource loadPublicPhoto(UUID token, UUID sessionToken) {
+        CandidateScreeningPackEntity pack = requireUnlockedPack(token, sessionToken);
+        CandidateEntity candidate = requireCandidatePublic(pack.getCandidateId());
+        if (candidate.getPhotoUrl() == null || candidate.getPhotoUrl().isBlank()) {
+            throw new ResourceNotFoundException("Photo not found");
+        }
+        return fileStorageService.load(candidate.getPhotoUrl());
     }
 
     // ── helpers ───────────────────────────────────────────────────────────

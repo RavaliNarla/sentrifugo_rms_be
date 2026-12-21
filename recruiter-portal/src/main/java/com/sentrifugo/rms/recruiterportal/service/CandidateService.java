@@ -258,6 +258,10 @@ public class CandidateService {
                 || dto.getGenderName() == null || dto.getGenderName().isBlank())) {
             throw new CommonException("Gender is required.");
         }
+        if (dto.getDateOfBirth() != null
+                && dto.getDateOfBirth().isAfter(com.sentrifugo.rms.common.util.IstTime.today().minusYears(18))) {
+            throw new CommonException("Candidate must be at least 18 years old.");
+        }
         if (dto.getEmail() == null || !EMAIL_PATTERN.matcher(dto.getEmail()).matches()) {
             throw new CommonException("Please enter a valid email address.");
         }

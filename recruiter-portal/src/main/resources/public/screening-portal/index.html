@@ -76,14 +76,9 @@
     font-weight: 800; font-size: 17px;
     box-shadow: 0 6px 16px -6px rgba(109, 93, 252, .7);
   }
-  .brand-name { font-weight: 700; font-size: 15px; letter-spacing: -.01em; }
-  .brand-sub { font-size: 11.5px; color: var(--muted); margin-top: -2px; }
-  .client {
-    display: flex; align-items: center; gap: 10px;
-    font-weight: 800; letter-spacing: .06em; font-size: 13px; color: var(--green-600);
-  }
-  .client-dot { width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 30% 30%, #34d17a, var(--green-600)); box-shadow: 0 0 0 4px var(--green-50); }
-  .client small { display: block; font-size: 9.5px; letter-spacing: .32em; color: var(--muted); font-weight: 700; margin-top: -3px; }
+  .brand-title { font-weight: 700; font-size: 15px; letter-spacing: -.01em; color: var(--text); }
+  .brand-title span { color: var(--muted); font-weight: 500; margin: 0 6px; }
+  .client-logo { height: 40px; width: auto; display: block; object-fit: contain; }
   .secure-pill {
     display: inline-flex; align-items: center; gap: 6px;
     padding: 6px 11px; border-radius: 999px;
@@ -162,7 +157,8 @@
   .gate-foot { margin-top: 34px; display: flex; gap: 10px; align-items: center; color: #9aa4c7; font-size: 12px; }
   .gate-main { padding: 40px 38px; background: var(--surface); display: flex; flex-direction: column; justify-content: center; }
   .who { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); margin-bottom: 26px; }
-  .avatar { width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(135deg, #8f84ff, #5a49ee); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 14px; flex: none; }
+  .avatar { width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(135deg, #8f84ff, #5a49ee); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 14px; flex: none; overflow: hidden; }
+  .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .who-name { font-weight: 600; }
   .who-mail { color: var(--muted); font-size: 12.5px; }
   .gate-main h3 { margin: 0 0 4px; font-size: 19px; letter-spacing: -.01em; }
@@ -355,8 +351,8 @@
     .seg button { flex: 1; justify-content: center; }
   }
   @media (max-width: 420px) {
-    .brand-sub, .client small { display: none; }
-    .client { font-size: 12px; }
+    .brand-title { font-size: 13.5px; }
+    .client-logo { height: 28px; }
     .stats { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
     .file-actions .icon-btn { width: 30px; height: 30px; }
   }
@@ -376,15 +372,11 @@
 
 <header class="topbar">
   <div class="brand">
-    <div class="brand-mark">S</div>
-    <div>
-      <div class="brand-name">Sentrifugo</div>
-      <div class="brand-sub">Recruitment · Document submission</div>
-    </div>
+    <div class="brand-title">Recruitment<span>·</span>Document submission</div>
   </div>
   <div class="topbar-right">
     <span class="secure-pill" id="securePill"></span>
-    <div class="client"><span class="client-dot"></span><div>SAGAR<small>CEMENTS</small></div></div>
+    <img class="client-logo" src="assets/sagar-cements-logo.png" alt="Sagar Cements" />
   </div>
 </header>
 
@@ -767,7 +759,11 @@
     var html = '<div class="page">';
     html += '<div class="head"><div><h1>Hi ' + esc(firstName) + ", let's get your documents in</h1>" +
       "<p>Upload everything the recruiter asked for in one go. Nothing is sent until you press Submit.</p></div>" +
-      '<div class="head-who"><div class="avatar">' + esc(initials(d.candidateName)) + '</div><div><div class="who-name">' + esc(d.candidateName) + '</div><div class="who-mail">' + esc(d.email || "") + "</div></div></div></div>";
+      '<div class="head-who"><div class="avatar">' +
+        (d.hasPhoto
+          ? '<img src="' + esc(API + "/photo?session=" + encodeURIComponent(state.session)) + '" alt="" data-init="' + esc(initials(d.candidateName)) + '" onerror="this.parentNode.textContent=this.dataset.init" />'
+          : esc(initials(d.candidateName))) +
+      '</div><div><div class="who-name">' + esc(d.candidateName) + '</div><div class="who-mail">' + esc(d.email || "") + "</div></div></div></div>";
 
     html += banner(d, locked, submitted);
 

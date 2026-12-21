@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
@@ -28,6 +29,30 @@ import java.util.UUID;
 public class PublicScreeningController {
 
     private final ScreeningPoolService screeningPoolService;
+
+    @Operation(summary = "Static Sagar Cements logo for the screening portal header")
+    @GetMapping(value = "/assets/sagar-cements-logo.png", produces = MediaType.IMAGE_PNG_VALUE)
+    public ResponseEntity<Resource> logo() {
+        return ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_PNG)
+                .cacheControl(CacheControl.maxAge(java.time.Duration.ofDays(1)).cachePublic())
+                .body(new ClassPathResource("public/screening-portal/sagar-cements-logo.png"));
+    }
+
+    @Operation(summary = "Candidate profile photo (session via header or ?session=)")
+    @GetMapping("/{token}/photo")
+    public ResponseEntity<Resource> photo(
+            @PathVariable UUID token,
+            @RequestHeader(value = "X-Screening-Session", required = false) UUID sessionHeader,
+            @RequestParam(value = "session", required = false) UUID sessionQuery) {
+        UUID sessionToken = sessionHeader != null ? sessionHeader : sessionQuery;
+        Resource resource = screeningPoolService.loadPublicPhoto(token, sessionToken);
+        String filename = resource.getFilename() != null ? resource.getFilename() : "photo.jpg";
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(contentType(filename)))
+                .cacheControl(CacheControl.noStore())
+                .body(resource);
+    }
 
     @Operation(summary = "Candidate document portal HTML page")
     @GetMapping(value = "/{token}", produces = MediaType.TEXT_HTML_VALUE)
