@@ -11,6 +11,7 @@ import com.sentrifugo.rms.db.repository.CandidateRepository;
 import com.sentrifugo.rms.db.repository.InterviewScheduleRepository;
 import com.sentrifugo.rms.db.repository.JobPositionRepository;
 import com.sentrifugo.rms.db.repository.LocationRepository;
+import com.sentrifugo.rms.db.repository.PanelMemberScoreRepository;
 import com.sentrifugo.rms.db.repository.PositionTitleRepository;
 import com.sentrifugo.rms.recruiterportal.dto.CandidateDTO;
 import com.sentrifugo.rms.recruiterportal.dto.ShortlistDecisionRequest;
@@ -70,6 +71,7 @@ public class CandidateService {
     private final LocationRepository locationRepository;
     private final InterviewScheduleRepository interviewScheduleRepository;
     private final CandidateOfferRepository candidateOfferRepository;
+    private final PanelMemberScoreRepository panelMemberScoreRepository;
     private final FileStorageService fileStorageService;
     private final RmsEmailTemplates emailTemplates;
     private final PlantDataAccess plantDataAccess;
@@ -451,6 +453,7 @@ public class CandidateService {
                 .interviewRound(interviewRound)
                 .offerStatus(offerStatus)
                 .finalScore(entity.getFinalScore())
+                .hasInterviewFeedback(panelMemberScoreRepository.existsByCandidateId(entity.getId()))
                 .salary(entity.getSalary())
                 .currentCtc(entity.getCurrentCtc())
                 .expectedCtc(entity.getExpectedCtc())

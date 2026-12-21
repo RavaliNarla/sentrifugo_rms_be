@@ -40,6 +40,13 @@ public class InterviewPoolController {
                 "Interview pool fetched successfully"));
     }
 
+    @Operation(summary = "Interviewer feedback (all scored rounds) for one candidate - the (i) popup in every pool")
+    @GetMapping("/feedback/{candidateId}")
+    public ResponseEntity<ApiResponse<InterviewScheduleDTO>> feedback(@PathVariable UUID candidateId) {
+        return ResponseEntity.ok(ApiResponse.ok(interviewPoolService.getInterviewFeedback(candidateId),
+                "Interview feedback fetched successfully"));
+    }
+
     @Operation(summary = "Interview rounds (R1, R2, ...) present in a position's Interview Pool - for the status filter")
     @GetMapping("/rounds")
     public ResponseEntity<ApiResponse<List<Integer>>> rounds(@RequestParam UUID positionId) {

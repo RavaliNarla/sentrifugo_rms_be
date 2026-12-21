@@ -5,6 +5,7 @@ import com.sentrifugo.rms.common.exception.ResourceNotFoundException;
 import com.sentrifugo.rms.db.entity.CandidateEntity;
 import com.sentrifugo.rms.db.enums.CandidateStatus;
 import com.sentrifugo.rms.db.repository.CandidateRepository;
+import com.sentrifugo.rms.db.repository.PanelMemberScoreRepository;
 import com.sentrifugo.rms.recruiterportal.dto.CandidateDTO;
 import com.sentrifugo.rms.recruiterportal.dto.CompensationDetailsRequest;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +28,7 @@ public class CompensationService {
     );
 
     private final CandidateRepository candidateRepository;
+    private final PanelMemberScoreRepository panelMemberScoreRepository;
     private final PlantDataAccess plantDataAccess;
     private final ScreeningPoolService screeningPoolService;
 
@@ -97,6 +99,7 @@ public class CompensationService {
                 .email(entity.getEmail())
                 .status(entity.getStatus().name())
                 .finalScore(entity.getFinalScore())
+                .hasInterviewFeedback(panelMemberScoreRepository.existsByCandidateId(entity.getId()))
                 .currentCtc(entity.getCurrentCtc())
                 .expectedCtc(entity.getExpectedCtc())
                 .fixedPay(entity.getFixedPay())

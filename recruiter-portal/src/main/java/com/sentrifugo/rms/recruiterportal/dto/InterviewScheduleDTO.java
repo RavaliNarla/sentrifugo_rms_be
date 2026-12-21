@@ -18,6 +18,7 @@ public class InterviewScheduleDTO {
     private UUID id;
     private UUID candidateId;
     private String candidateName;
+    private String resumeUrl;
     private String applicationStatus;
     private UUID panelId;
     private String panelName;

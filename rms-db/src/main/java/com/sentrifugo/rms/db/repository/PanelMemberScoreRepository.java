@@ -12,6 +12,8 @@ import java.util.UUID;
 public interface PanelMemberScoreRepository extends JpaRepository<PanelMemberScoreEntity, UUID> {
     List<PanelMemberScoreEntity> findByCandidateId(UUID candidateId);
 
+    boolean existsByCandidateId(UUID candidateId);
+
     List<PanelMemberScoreEntity> findByCandidateIdAndRound(UUID candidateId, Integer round);
 
     Optional<PanelMemberScoreEntity> findByCandidateIdAndPanelMemberIdAndRound(

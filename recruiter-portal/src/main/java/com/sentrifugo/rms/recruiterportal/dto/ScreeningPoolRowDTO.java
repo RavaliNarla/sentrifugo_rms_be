@@ -30,4 +30,6 @@ public class ScreeningPoolRowDTO {
     /** Candidate link closes 24h after the recruiter's Approve / Reject decision. */
     private LocalDateTime linkExpiresAt;
     private Boolean linkExpired;
+    /** At least one interviewer score exists - drives the interview feedback (i) icon. */
+    private boolean hasInterviewFeedback;
 }

@@ -15,6 +15,7 @@ import com.sentrifugo.rms.db.repository.CandidateRepository;
 import com.sentrifugo.rms.db.repository.CandidateScreeningDocumentRepository;
 import com.sentrifugo.rms.db.repository.CandidateScreeningPackRepository;
 import com.sentrifugo.rms.db.repository.JobPositionRepository;
+import com.sentrifugo.rms.db.repository.PanelMemberScoreRepository;
 import com.sentrifugo.rms.recruiterportal.dto.ScreeningDocumentViewDTO;
 import com.sentrifugo.rms.recruiterportal.dto.ScreeningInviteRequest;
 import com.sentrifugo.rms.recruiterportal.dto.ScreeningPoolRowDTO;
@@ -91,6 +92,7 @@ public class ScreeningPoolService {
     private final CandidateScreeningPackRepository packRepository;
     private final CandidateScreeningDocumentRepository documentRepository;
     private final JobPositionRepository jobPositionRepository;
+    private final PanelMemberScoreRepository panelMemberScoreRepository;
     private final FileStorageService fileStorageService;
     private final ScreeningFileCleanup fileCleanup;
     private final PasswordEncoder passwordEncoder;
@@ -723,6 +725,7 @@ public class ScreeningPoolService {
                 .stillEmployed(pack.getStillEmployed())
                 .linkExpiresAt(linkExpiresAt(c, pack))
                 .linkExpired(isLinkExpired(c, pack))
+                .hasInterviewFeedback(panelMemberScoreRepository.existsByCandidateId(c.getId()))
                 .build();
     }
 

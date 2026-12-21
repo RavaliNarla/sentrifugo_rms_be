@@ -65,6 +65,8 @@ public class CandidateDTO {
     /** Latest offer status when candidate is in the offer pool; used for live labels in Candidate Pool. */
     private String offerStatus;
     private BigDecimal finalScore;
+    /** At least one interviewer score exists - drives the interview feedback (i) icon. */
+    private boolean hasInterviewFeedback;
 
     private BigDecimal salary;
 

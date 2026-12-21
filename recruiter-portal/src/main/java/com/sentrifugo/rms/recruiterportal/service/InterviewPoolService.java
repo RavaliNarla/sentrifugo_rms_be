@@ -82,6 +82,14 @@ public class InterviewPoolService {
         return candidatesPage.map(c -> toDto(c, null, true));
     }
 
+    /** Interview feedback (all scored rounds) for one candidate, in any pool - same shape as an Interview Pool row. */
+    public InterviewScheduleDTO getInterviewFeedback(UUID candidateId) {
+        CandidateEntity candidate = candidateRepository.findById(candidateId)
+                .orElseThrow(() -> new ResourceNotFoundException("Candidate not found"));
+        plantDataAccess.assertPositionAccessible(candidate.getPositionId());
+        return toDto(candidate, null, true);
+    }
+
     /** Levels (rounds) present in this position's Interview Pool, ascending - always includes 1. */
     public List<Integer> getInterviewPoolRounds(UUID positionId) {
         java.util.TreeSet<Integer> rounds = new java.util.TreeSet<>();
@@ -418,13 +426,14 @@ public class InterviewPoolService {
                             .build());
                 }
             }
-            if (includeMemberScores) {
-                roundFeedback = buildRoundFeedback(candidate.getId(), schedule);
-            }
+        }
+        if (includeMemberScores) {
+            roundFeedback = buildRoundFeedback(candidate.getId(), schedule);
         }
         return InterviewScheduleDTO.builder()
                 .candidateId(candidate.getId())
                 .candidateName(candidate.getName())
+                .resumeUrl(candidate.getResumeUrl())
                 .applicationStatus(candidate.getStatus().name())
                 .panelId(panelId)
                 .panelName(panelName)
@@ -470,7 +479,7 @@ public class InterviewPoolService {
                         InterviewRoundMetaEntity::getRound,
                         m -> m.getRoundName() != null ? m.getRoundName() : "",
                         (a, b) -> a.isBlank() ? b : a));
-        if (schedule.getRound() != null && schedule.getRoundName() != null && !schedule.getRoundName().isBlank()) {
+        if (schedule != null && schedule.getRound() != null && schedule.getRoundName() != null && !schedule.getRoundName().isBlank()) {
             roundNames.putIfAbsent(schedule.getRound(), schedule.getRoundName());
         }
 
