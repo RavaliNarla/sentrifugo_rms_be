@@ -52,7 +52,12 @@ public interface JobRequisitionRepository extends JpaRepository<JobRequisitionEn
             // contain this plant as a position (e.g. Corporate-created) only after APPROVED/FULFILLED.
             "(:scopeLocationId IS NULL OR r.locationId = :scopeLocationId OR (" +
             "(r.status = com.sentrifugo.rms.db.enums.RequisitionStatus.APPROVED OR r.status = com.sentrifugo.rms.db.enums.RequisitionStatus.FULFILLED) AND EXISTS (" +
-            "SELECT 1 FROM JobPositionEntity p2 WHERE p2.requisitionId = r.id AND p2.locationId = :scopeLocationId)))")
+            "SELECT 1 FROM JobPositionEntity p2 WHERE p2.requisitionId = r.id AND p2.locationId = :scopeLocationId))) AND " +
+            // Manage requisitions scope (U_06 / Job Postings): restrict to user's scoped department / position title when set.
+            "(:scopeDepartmentId IS NULL OR r.departmentId = :scopeDepartmentId OR EXISTS (" +
+            "SELECT 1 FROM JobPositionEntity p3 WHERE p3.requisitionId = r.id AND p3.departmentId = :scopeDepartmentId)) AND " +
+            "(:scopePositionTitleId IS NULL OR EXISTS (" +
+            "SELECT 1 FROM JobPositionEntity p4 WHERE p4.requisitionId = r.id AND p4.positionTitleId = :scopePositionTitleId))")
     Page<JobRequisitionEntity> search(
             @Param("search") String search,
             @Param("status") RequisitionStatus status,
@@ -63,6 +68,8 @@ public interface JobRequisitionRepository extends JpaRepository<JobRequisitionEn
             @Param("department") String department,
             @Param("location") String location,
             @Param("scopeLocationId") UUID scopeLocationId,
+            @Param("scopeDepartmentId") UUID scopeDepartmentId,
+            @Param("scopePositionTitleId") UUID scopePositionTitleId,
             Pageable pageable);
 
     @Query("SELECT DISTINCT YEAR(r.startDate) FROM JobRequisitionEntity r WHERE r.startDate IS NOT NULL ORDER BY 1 DESC")

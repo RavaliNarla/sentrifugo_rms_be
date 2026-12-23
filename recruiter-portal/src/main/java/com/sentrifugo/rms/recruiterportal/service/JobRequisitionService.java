@@ -226,14 +226,17 @@ public class JobRequisitionService {
                                            Integer month, String jobTitle, String department, String location,
                                            int page, int size) {
         PageRequest pageRequest = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdDate"));
+        var reqScope = manageRequisitionsScope.current();
+        UUID scopeLoc = plantScopeLocationId() != null ? plantScopeLocationId() : reqScope.getLocationId();
         return jobRequisitionRepository.search(
                         search, status, yearFrom, yearTo, month, jobTitle, department, location,
-                        plantScopeLocationId(), pageRequest)
+                        scopeLoc, reqScope.getDepartmentId(), reqScope.getPositionTitleId(), pageRequest)
                 .map(this::toDto);
     }
 
-    /** Distinct values (across all requisitions/positions) for the Job Postings filter dropdowns. */
+    /** Distinct values (across existing requisitions/positions) for the Job Postings filter dropdowns. */
     public RequisitionFilterOptionsDTO getFilterOptions() {
+        var reqScope = manageRequisitionsScope.current();
         UUID scopeLoc = plantScopeLocationId();
         List<String> locations = jobPositionRepository.findDistinctLocationNames();
         if (scopeLoc != null) {
@@ -241,11 +244,30 @@ public class JobRequisitionService {
             locations = locations.stream()
                     .filter(n -> myName != null && myName.equalsIgnoreCase(n))
                     .collect(Collectors.toList());
+        } else if (reqScope.getLocationId() != null && reqScope.getLocationName() != null) {
+            String scopeLocName = reqScope.getLocationName();
+            locations = locations.stream()
+                    .filter(n -> scopeLocName.equalsIgnoreCase(n))
+                    .collect(Collectors.toList());
+        }
+        List<String> departments = jobPositionRepository.findDistinctDepartmentNames();
+        if (reqScope.getDepartmentId() != null && reqScope.getDepartmentName() != null) {
+            String scopeDeptName = reqScope.getDepartmentName();
+            departments = departments.stream()
+                    .filter(n -> scopeDeptName.equalsIgnoreCase(n))
+                    .collect(Collectors.toList());
+        }
+        List<String> jobTitles = jobPositionRepository.findDistinctPositionTitleNames();
+        if (reqScope.getPositionTitleId() != null && reqScope.getPositionTitleName() != null) {
+            String scopeTitleName = reqScope.getPositionTitleName();
+            jobTitles = jobTitles.stream()
+                    .filter(n -> scopeTitleName.equalsIgnoreCase(n))
+                    .collect(Collectors.toList());
         }
         return RequisitionFilterOptionsDTO.builder()
                 .years(jobRequisitionRepository.findDistinctStartYears())
-                .jobTitles(jobPositionRepository.findDistinctPositionTitleNames())
-                .departments(jobPositionRepository.findDistinctDepartmentNames())
+                .jobTitles(jobTitles)
+                .departments(departments)
                 .locations(locations)
                 .build();
     }
@@ -261,13 +283,15 @@ public class JobRequisitionService {
     // status (mirrors Job Postings), not just ones still awaiting this approver's action.
     private static final List<RequisitionStatus> L1_VISIBLE_STATUSES = List.of(
             RequisitionStatus.L1_PENDING, RequisitionStatus.L2_PENDING, RequisitionStatus.L3_PENDING,
-            RequisitionStatus.APPROVED, RequisitionStatus.L1_REJECTED, RequisitionStatus.L2_REJECTED,
-            RequisitionStatus.L3_REJECTED);
+            RequisitionStatus.APPROVED, RequisitionStatus.FULFILLED, RequisitionStatus.L1_REJECTED,
+            RequisitionStatus.L2_REJECTED, RequisitionStatus.L3_REJECTED);
     private static final List<RequisitionStatus> L2_VISIBLE_STATUSES = List.of(
             RequisitionStatus.L2_PENDING, RequisitionStatus.L3_PENDING,
-            RequisitionStatus.APPROVED, RequisitionStatus.L2_REJECTED, RequisitionStatus.L3_REJECTED);
+            RequisitionStatus.APPROVED, RequisitionStatus.FULFILLED, RequisitionStatus.L2_REJECTED,
+            RequisitionStatus.L3_REJECTED);
     private static final List<RequisitionStatus> L3_VISIBLE_STATUSES = List.of(
-            RequisitionStatus.L3_PENDING, RequisitionStatus.APPROVED, RequisitionStatus.L3_REJECTED);
+            RequisitionStatus.L3_PENDING, RequisitionStatus.APPROVED, RequisitionStatus.FULFILLED,
+            RequisitionStatus.L3_REJECTED);
 
     /**
      * Requisition Approvals queue. L1/L2 by approver work location; L3 = Corporate plant-chain.

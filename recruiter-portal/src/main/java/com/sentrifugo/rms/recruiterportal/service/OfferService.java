@@ -97,14 +97,22 @@ public class OfferService {
             OfferStatus.L1_PENDING, OfferStatus.L2_PENDING, OfferStatus.L3_PENDING);
 
     // Offer Approvals screen: statuses visible to each level (UAT_34 location + L3).
+    // Approved/sent offers stay visible even after candidate accepts/rejects/expires or moves to onboarding.
     private static final List<OfferStatus> L1_VISIBLE_STATUSES = List.of(
-            OfferStatus.L1_PENDING, OfferStatus.L2_PENDING, OfferStatus.L3_PENDING, OfferStatus.SENT,
+            OfferStatus.L1_PENDING, OfferStatus.L2_PENDING, OfferStatus.L3_PENDING,
+            OfferStatus.SENT, OfferStatus.ACCEPTED, OfferStatus.SENT_TO_ONBOARDING,
+            OfferStatus.REJECTED, OfferStatus.EXPIRED,
             OfferStatus.L1_REJECTED, OfferStatus.L2_REJECTED, OfferStatus.L3_REJECTED);
     private static final List<OfferStatus> L2_VISIBLE_STATUSES = List.of(
-            OfferStatus.L2_PENDING, OfferStatus.L3_PENDING, OfferStatus.SENT,
+            OfferStatus.L2_PENDING, OfferStatus.L3_PENDING,
+            OfferStatus.SENT, OfferStatus.ACCEPTED, OfferStatus.SENT_TO_ONBOARDING,
+            OfferStatus.REJECTED, OfferStatus.EXPIRED,
             OfferStatus.L2_REJECTED, OfferStatus.L3_REJECTED);
     private static final List<OfferStatus> L3_VISIBLE_STATUSES = List.of(
-            OfferStatus.L3_PENDING, OfferStatus.SENT, OfferStatus.L3_REJECTED);
+            OfferStatus.L3_PENDING,
+            OfferStatus.SENT, OfferStatus.ACCEPTED, OfferStatus.SENT_TO_ONBOARDING,
+            OfferStatus.REJECTED, OfferStatus.EXPIRED,
+            OfferStatus.L3_REJECTED);
 
     @Transactional
     public List<CandidateOfferDTO> generateOffers(GenerateOfferRequest request) {
@@ -589,9 +597,6 @@ public class OfferService {
                     UUID l1l2Loc = approverRoutingService.resolveL1L2LocationId(ctx.path(), ctx.jobLocationId());
                     if (approver.getApproverRole() == ApproverRole.L3) {
                         if (!ctx.path().needsL3() || !approverRoutingService.canActAsPlantL3(approver)) {
-                            return null;
-                        }
-                        if (st != OfferStatus.L3_PENDING && st != OfferStatus.L3_REJECTED && st != OfferStatus.SENT) {
                             return null;
                         }
                     } else if (approver.getApproverRole() == ApproverRole.L1) {
