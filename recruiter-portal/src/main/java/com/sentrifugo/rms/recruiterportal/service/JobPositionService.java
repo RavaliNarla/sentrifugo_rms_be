@@ -307,15 +307,37 @@ public class JobPositionService {
     }
 
     public List<JobPositionDTO> getByRequisitionId(UUID requisitionId) {
+        return getByRequisitionId(requisitionId, false);
+    }
+
+    public List<JobPositionDTO> getByRequisitionId(UUID requisitionId, boolean scoped) {
         JobRequisitionEntity requisition = jobRequisitionRepository.findById(requisitionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Requisition not found"));
         if (!plantDataAccess.isRequisitionVisible(requisition)) {
             return List.of();
         }
+        var reqScope = scoped ? manageRequisitionsScope.current() : null;
         return jobPositionRepository.findByRequisitionId(requisitionId).stream()
                 .filter(this::visibleToCurrentUser)
+                .filter(p -> matchesManageScope(p, reqScope))
                 .map(this::toDto)
                 .collect(Collectors.toList());
+    }
+
+    private boolean matchesManageScope(JobPositionEntity p, com.sentrifugo.rms.recruiterportal.dto.ManageRequisitionsScopeDTO scope) {
+        if (scope == null) {
+            return true;
+        }
+        if (scope.getLocationId() != null && !scope.getLocationId().equals(p.getLocationId())) {
+            return false;
+        }
+        if (scope.getDepartmentId() != null && !scope.getDepartmentId().equals(p.getDepartmentId())) {
+            return false;
+        }
+        if (scope.getPositionTitleId() != null && !scope.getPositionTitleId().equals(p.getPositionTitleId())) {
+            return false;
+        }
+        return true;
     }
 
     public List<JobPositionDTO> getActiveByRequisitionId(UUID requisitionId) {

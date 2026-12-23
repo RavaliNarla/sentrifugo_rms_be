@@ -234,41 +234,17 @@ public class JobRequisitionService {
                 .map(this::toDto);
     }
 
-    /** Distinct values (across existing requisitions/positions) for the Job Postings filter dropdowns. */
+    /** Distinct values (across positions visible to the user's scope) for the Job Postings filter dropdowns. */
     public RequisitionFilterOptionsDTO getFilterOptions() {
         var reqScope = manageRequisitionsScope.current();
-        UUID scopeLoc = plantScopeLocationId();
-        List<String> locations = jobPositionRepository.findDistinctLocationNames();
-        if (scopeLoc != null) {
-            String myName = securityUtils.getCurrentUser().getLocationName();
-            locations = locations.stream()
-                    .filter(n -> myName != null && myName.equalsIgnoreCase(n))
-                    .collect(Collectors.toList());
-        } else if (reqScope.getLocationId() != null && reqScope.getLocationName() != null) {
-            String scopeLocName = reqScope.getLocationName();
-            locations = locations.stream()
-                    .filter(n -> scopeLocName.equalsIgnoreCase(n))
-                    .collect(Collectors.toList());
-        }
-        List<String> departments = jobPositionRepository.findDistinctDepartmentNames();
-        if (reqScope.getDepartmentId() != null && reqScope.getDepartmentName() != null) {
-            String scopeDeptName = reqScope.getDepartmentName();
-            departments = departments.stream()
-                    .filter(n -> scopeDeptName.equalsIgnoreCase(n))
-                    .collect(Collectors.toList());
-        }
-        List<String> jobTitles = jobPositionRepository.findDistinctPositionTitleNames();
-        if (reqScope.getPositionTitleId() != null && reqScope.getPositionTitleName() != null) {
-            String scopeTitleName = reqScope.getPositionTitleName();
-            jobTitles = jobTitles.stream()
-                    .filter(n -> scopeTitleName.equalsIgnoreCase(n))
-                    .collect(Collectors.toList());
-        }
+        UUID scopeLoc = plantScopeLocationId() != null ? plantScopeLocationId() : reqScope.getLocationId();
+        UUID scopeDept = reqScope.getDepartmentId();
+        UUID scopeTitle = reqScope.getPositionTitleId();
         return RequisitionFilterOptionsDTO.builder()
                 .years(jobRequisitionRepository.findDistinctStartYears())
-                .jobTitles(jobTitles)
-                .departments(departments)
-                .locations(locations)
+                .jobTitles(jobPositionRepository.findDistinctPositionTitleNamesScoped(scopeLoc, scopeDept, scopeTitle))
+                .departments(jobPositionRepository.findDistinctDepartmentNamesScoped(scopeLoc, scopeDept, scopeTitle))
+                .locations(jobPositionRepository.findDistinctLocationNamesScoped(scopeLoc, scopeDept, scopeTitle))
                 .build();
     }
 

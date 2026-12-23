@@ -53,11 +53,17 @@ public interface JobRequisitionRepository extends JpaRepository<JobRequisitionEn
             "(:scopeLocationId IS NULL OR r.locationId = :scopeLocationId OR (" +
             "(r.status = com.sentrifugo.rms.db.enums.RequisitionStatus.APPROVED OR r.status = com.sentrifugo.rms.db.enums.RequisitionStatus.FULFILLED) AND EXISTS (" +
             "SELECT 1 FROM JobPositionEntity p2 WHERE p2.requisitionId = r.id AND p2.locationId = :scopeLocationId))) AND " +
-            // Manage requisitions scope (U_06 / Job Postings): restrict to user's scoped department / position title when set.
-            "(:scopeDepartmentId IS NULL OR r.departmentId = :scopeDepartmentId OR EXISTS (" +
-            "SELECT 1 FROM JobPositionEntity p3 WHERE p3.requisitionId = r.id AND p3.departmentId = :scopeDepartmentId)) AND " +
-            "(:scopePositionTitleId IS NULL OR EXISTS (" +
-            "SELECT 1 FROM JobPositionEntity p4 WHERE p4.requisitionId = r.id AND p4.positionTitleId = :scopePositionTitleId))")
+            // Manage requisitions scope (U_06 / Job Postings): when dept/pos/location scope is set,
+            // require at least one position matching ALL active scope fields (or an empty draft req
+            // whose header matches location & department).
+            "((:scopeLocationId IS NULL AND :scopeDepartmentId IS NULL AND :scopePositionTitleId IS NULL) OR " +
+            "EXISTS (SELECT 1 FROM JobPositionEntity ps WHERE ps.requisitionId = r.id " +
+            "AND (:scopeLocationId IS NULL OR ps.locationId = :scopeLocationId) " +
+            "AND (:scopeDepartmentId IS NULL OR ps.departmentId = :scopeDepartmentId) " +
+            "AND (:scopePositionTitleId IS NULL OR ps.positionTitleId = :scopePositionTitleId)) OR " +
+            "(NOT EXISTS (SELECT 1 FROM JobPositionEntity pe WHERE pe.requisitionId = r.id) " +
+            "AND (:scopeLocationId IS NULL OR r.locationId = :scopeLocationId) " +
+            "AND (:scopeDepartmentId IS NULL OR r.departmentId = :scopeDepartmentId)))")
     Page<JobRequisitionEntity> search(
             @Param("search") String search,
             @Param("status") RequisitionStatus status,

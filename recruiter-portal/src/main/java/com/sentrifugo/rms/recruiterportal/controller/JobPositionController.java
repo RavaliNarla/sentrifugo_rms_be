@@ -53,8 +53,11 @@ public class JobPositionController {
 
     @Operation(summary = "List all positions under a requisition")
     @GetMapping("/by-requisition/{requisitionId}")
-    public ResponseEntity<ApiResponse<List<JobPositionDTO>>> getByRequisition(@PathVariable UUID requisitionId) {
-        return ResponseEntity.ok(ApiResponse.ok(jobPositionService.getByRequisitionId(requisitionId), "Positions fetched successfully"));
+    public ResponseEntity<ApiResponse<List<JobPositionDTO>>> getByRequisition(
+            @PathVariable UUID requisitionId,
+            @RequestParam(defaultValue = "false") boolean scoped) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                jobPositionService.getByRequisitionId(requisitionId, scoped), "Positions fetched successfully"));
     }
 
     @Operation(summary = "List ACTIVE positions under a requisition - for the Candidate Workflow dropdown")
