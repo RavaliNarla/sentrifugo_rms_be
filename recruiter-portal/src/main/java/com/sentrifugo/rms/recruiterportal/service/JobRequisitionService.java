@@ -28,6 +28,7 @@ import com.sentrifugo.rms.db.repository.RequisitionApprovalHistoryRepository;
 import com.sentrifugo.rms.db.repository.RequisitionApproverRepository;
 import com.sentrifugo.rms.db.repository.UserRepository;
 import com.sentrifugo.rms.recruiterportal.dto.ApprovalActionRequest;
+import com.sentrifugo.rms.recruiterportal.dto.ApprovalScopeRowDTO;
 import com.sentrifugo.rms.recruiterportal.dto.JobRequisitionDTO;
 import com.sentrifugo.rms.recruiterportal.dto.RequisitionApprovalHistoryDTO;
 import com.sentrifugo.rms.recruiterportal.dto.RequisitionFilterOptionsDTO;
@@ -72,6 +73,8 @@ public class JobRequisitionService {
     private final MailService mailService;
     private final NotificationService notificationService;
     private final RmsEmailTemplates emailTemplates;
+    private final ApprovalScopeSupport approvalScopeSupport;
+    private final ManageRequisitionsScope manageRequisitionsScope;
 
     /**
      * Null = Corporate (no filter). Plant users pass their location UUID.
@@ -114,11 +117,11 @@ public class JobRequisitionService {
     @Transactional
     public JobRequisitionDTO create(JobRequisitionDTO dto) {
         validateDates(dto);
-        UUID departmentId = blankToNull(dto.getDepartmentId());
+        UUID departmentId = manageRequisitionsScope.requisitionDepartment(blankToNull(dto.getDepartmentId()));
         // Header location: Corporate may choose any; plant locked to own. Approval path is separate.
         UUID locationId = userLocationService.requireWritableLocationId(
-                securityUtils.getCurrentUser(), blankToNull(dto.getLocationId()));
-        assertManageRequisitionsScope(locationId, departmentId, null);
+                securityUtils.getCurrentUser(),
+                manageRequisitionsScope.requisitionLocation(blankToNull(dto.getLocationId())));
         String deptCode = resolveDepartmentCode(departmentId);
         String locCode = resolveLocationCode(locationId);
         JobRequisitionEntity entity = JobRequisitionEntity.builder()
@@ -270,6 +273,40 @@ public class JobRequisitionService {
      * Requisition Approvals queue. L1/L2 by approver work location; L3 = Corporate plant-chain.
      */
     public Page<JobRequisitionDTO> searchForApproval(String level, String search, RequisitionStatus status, int page, int size) {
+        return searchForApproval(level, search, status, ApprovalScopeSupport.Filter.of(null, null, null, null), page, size);
+    }
+
+    /** U_02: approval queue narrowed by Location / Department / Requisition / Position (all optional). */
+    public Page<JobRequisitionDTO> searchForApproval(String level, String search, RequisitionStatus status,
+                                                     ApprovalScopeSupport.Filter filter, int page, int size) {
+        PageRequest pageRequest = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdDate"));
+        boolean filtered = filter != null && !filter.isEmpty();
+        List<JobRequisitionEntity> queue = approvalQueue(level, search, status,
+                filtered ? APPROVAL_SCOPE_FETCH : Math.max(size * 20, 200));
+        if (filtered) {
+            Map<UUID, List<ApprovalScopeRowDTO>> rows = approvalScopeSupport.rowsForRequisitions(queue);
+            queue = queue.stream()
+                    .filter(r -> filter.matchesAny(rows.get(r.getId())))
+                    .collect(Collectors.toList());
+        }
+        List<JobRequisitionDTO> visible = queue.stream().map(this::toDto).collect(Collectors.toList());
+        int from = Math.min(page * size, visible.size());
+        int to = Math.min(from + size, visible.size());
+        return new org.springframework.data.domain.PageImpl<>(visible.subList(from, to), pageRequest, visible.size());
+    }
+
+    /** U_02: every (requisition, position) row in this approver's queue — dropdown options across all pages. */
+    public List<ApprovalScopeRowDTO> approvalScope(String level) {
+        List<JobRequisitionEntity> queue = approvalQueue(level, null, null, APPROVAL_SCOPE_FETCH);
+        return approvalScopeSupport.rowsForRequisitions(queue).values().stream()
+                .flatMap(List::stream)
+                .collect(Collectors.toList());
+    }
+
+    private static final int APPROVAL_SCOPE_FETCH = 5000;
+
+    /** Entitlement-filtered queue for this approver slot, newest first. */
+    private List<JobRequisitionEntity> approvalQueue(String level, String search, RequisitionStatus status, int fetchSize) {
         String lvl = level == null ? "L1" : level.trim().toUpperCase();
         UUID currentUserId = securityUtils.getCurrentUserId();
         RequisitionApproverEntity approver = requisitionApproverRepository.findByApproverId(currentUserId)
@@ -297,17 +334,12 @@ public class JobRequisitionService {
             scopeLoc = approver.getLocationId();
         }
 
-        PageRequest pageRequest = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdDate"));
         Page<JobRequisitionEntity> raw = jobRequisitionRepository
                 .searchForApproval(allowedStatuses, status, search, scopeLoc,
-                        PageRequest.of(0, Math.max(size * 20, 200), Sort.by(Sort.Direction.DESC, "createdDate")));
-        List<JobRequisitionDTO> visible = raw.getContent().stream()
+                        PageRequest.of(0, fetchSize, Sort.by(Sort.Direction.DESC, "createdDate")));
+        return raw.getContent().stream()
                 .filter(r -> isVisibleInApprovalQueue(approver, lvl, r))
-                .map(this::toDto)
                 .collect(Collectors.toList());
-        int from = Math.min(page * size, visible.size());
-        int to = Math.min(from + size, visible.size());
-        return new org.springframework.data.domain.PageImpl<>(visible.subList(from, to), pageRequest, visible.size());
     }
 
     /** Pending + history: only requisitions this L1/L2/L3 slot is entitled to decide. */
@@ -333,15 +365,21 @@ public class JobRequisitionService {
         if (!jobRequisitionRepository.existsById(requisitionId)) {
             throw new ResourceNotFoundException("Requisition not found");
         }
-        return approvalHistoryRepository.findByRequisitionIdOrderByCreatedDateDesc(requisitionId).stream()
-                .map(h -> RequisitionApprovalHistoryDTO.builder()
-                        .id(h.getId())
-                        .approverName(h.getApproverName())
-                        .approvalDate(h.getOccurredAt())
-                        .status(h.getStatus())
-                        .comments(h.getComments())
-                        .build())
-                .collect(Collectors.toList());
+        List<RequisitionApprovalHistoryEntity> rows =
+                approvalHistoryRepository.findByRequisitionIdOrderByCreatedDateDesc(requisitionId);
+        List<String> labels = ApprovalHistoryFormatter.formatDesc(rows, RequisitionApprovalHistoryEntity::getStatus);
+        List<RequisitionApprovalHistoryDTO> out = new java.util.ArrayList<>(rows.size());
+        for (int i = 0; i < rows.size(); i++) {
+            RequisitionApprovalHistoryEntity h = rows.get(i);
+            out.add(RequisitionApprovalHistoryDTO.builder()
+                    .id(h.getId())
+                    .approverName(h.getApproverName())
+                    .approvalDate(h.getOccurredAt())
+                    .status(labels.get(i))
+                    .comments(h.getComments())
+                    .build());
+        }
+        return out;
     }
 
     @Transactional
@@ -358,8 +396,18 @@ public class JobRequisitionService {
                     && requisition.getStatus() != RequisitionStatus.L3_REJECTED) {
                 throw new CommonException("Requisition '" + requisition.getTitle() + "' cannot be submitted from its current state.");
             }
-            if (jobPositionRepository.findByRequisitionId(requisition.getId()).isEmpty()) {
+            List<JobPositionEntity> positions = jobPositionRepository.findByRequisitionId(requisition.getId());
+            if (positions.isEmpty()) {
                 throw new CommonException("Requisition '" + requisition.getTitle() + "' has no positions. Add at least one position before submitting.");
+            }
+            for (JobPositionEntity position : positions) {
+                try {
+                    manageRequisitionsScope.assertPosition(
+                            position.getLocationId(), position.getDepartmentId(), position.getPositionTitleId());
+                } catch (CommonException e) {
+                    throw new CommonException("Requisition '" + requisition.getTitle() + "', position '"
+                            + position.getPositionTitleName() + "': " + e.getMessage());
+                }
             }
             if (requisition.getCreatedBy() == null) {
                 requisition.setCreatedBy(currentUserId);
@@ -667,38 +715,6 @@ public class JobRequisitionService {
         }
         entity.setStatus(RequisitionStatus.APPROVED);
         jobRequisitionRepository.save(entity);
-    }
-
-    /**
-     * When Manage requisitions has fixed scopes, create/submit must stay inside them.
-     * Null scope fields mean Any / Not Fixed.
-     */
-    private void assertManageRequisitionsScope(UUID locationId, UUID departmentId, UUID positionTitleId) {
-        UserEntity user = securityUtils.getCurrentUser();
-        if (!Boolean.TRUE.equals(user.getPrivManageRequisitions())) {
-            return; // approvers / others may still touch queues without this priv
-        }
-        if (user.getScopeLocationId() != null && locationId != null
-                && !user.getScopeLocationId().equals(locationId)) {
-            throw new CommonException(
-                    "Your Manage requisitions privilege is limited to "
-                            + (user.getScopeLocationName() != null ? user.getScopeLocationName() : "a fixed location")
-                            + ".");
-        }
-        if (user.getScopeDepartmentId() != null && departmentId != null
-                && !user.getScopeDepartmentId().equals(departmentId)) {
-            throw new CommonException(
-                    "Your Manage requisitions privilege is limited to "
-                            + (user.getScopeDepartmentName() != null ? user.getScopeDepartmentName() : "a fixed department")
-                            + ".");
-        }
-        if (user.getScopePositionTitleId() != null && positionTitleId != null
-                && !user.getScopePositionTitleId().equals(positionTitleId)) {
-            throw new CommonException(
-                    "Your Manage requisitions privilege is limited to "
-                            + (user.getScopePositionTitleName() != null ? user.getScopePositionTitleName() : "a fixed designation")
-                            + ".");
-        }
     }
 
     private void recordHistory(UUID requisitionId, UUID actorId, String actorName, String status, String comments) {

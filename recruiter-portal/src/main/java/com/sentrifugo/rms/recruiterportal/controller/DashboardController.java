@@ -81,7 +81,7 @@ public class DashboardController {
         long offersSent = offers.stream()
                 .filter(o -> o.getStatus() == OfferStatus.SENT
                         || o.getStatus() == OfferStatus.ACCEPTED
-                        || o.getStatus() == OfferStatus.REJECTED)
+                        || o.getStatus() == OfferStatus.SENT_TO_ONBOARDING)
                 .count();
 
         DashboardSummaryDTO summary = DashboardSummaryDTO.builder()

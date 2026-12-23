@@ -3,9 +3,13 @@ package com.sentrifugo.rms.recruiterportal.controller;
 import com.sentrifugo.rms.common.dto.ApiResponse;
 import com.sentrifugo.rms.db.enums.RequisitionStatus;
 import com.sentrifugo.rms.recruiterportal.dto.ApprovalActionRequest;
+import com.sentrifugo.rms.recruiterportal.dto.ApprovalScopeRowDTO;
 import com.sentrifugo.rms.recruiterportal.dto.JobRequisitionDTO;
+import com.sentrifugo.rms.recruiterportal.dto.ManageRequisitionsScopeDTO;
 import com.sentrifugo.rms.recruiterportal.dto.RequisitionFilterOptionsDTO;
+import com.sentrifugo.rms.recruiterportal.service.ApprovalScopeSupport;
 import com.sentrifugo.rms.recruiterportal.service.JobRequisitionService;
+import com.sentrifugo.rms.recruiterportal.service.ManageRequisitionsScope;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -24,6 +28,7 @@ import java.util.UUID;
 public class JobRequisitionController {
 
     private final JobRequisitionService jobRequisitionService;
+    private final ManageRequisitionsScope manageRequisitionsScope;
 
     @Operation(summary = "Create a new requisition (status NEW)")
     @PostMapping("/create")
@@ -89,28 +94,36 @@ public class JobRequisitionController {
         return ResponseEntity.ok(ApiResponse.ok(jobRequisitionService.getApprovedForDropdown(), "Approved requisitions fetched successfully"));
     }
 
-    @Operation(summary = "L1 approval queue (server-side search/status-filter, paginated)")
+    @Operation(summary = "L1 approval queue (server-side search/status/location/department/requisition/position filters, paginated)")
     @GetMapping("/l1-requisitions")
     public ResponseEntity<ApiResponse<Page<JobRequisitionDTO>>> getForL1(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) UUID locationId,
+            @RequestParam(required = false) String department,
+            @RequestParam(required = false) UUID requisitionId,
+            @RequestParam(required = false) UUID positionId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        RequisitionStatus statusEnum = (status == null || status.isBlank()) ? null : RequisitionStatus.valueOf(status);
         return ResponseEntity.ok(ApiResponse.ok(
-                jobRequisitionService.searchForApproval("L1", search, statusEnum, page, size), "L1 requisitions fetched successfully"));
+                queue("L1", search, status, locationId, department, requisitionId, positionId, page, size),
+                "L1 requisitions fetched successfully"));
     }
 
-    @Operation(summary = "L2 approval queue (server-side search/status-filter, paginated)")
+    @Operation(summary = "L2 approval queue (server-side search/status/location/department/requisition/position filters, paginated)")
     @GetMapping("/l2-requisitions")
     public ResponseEntity<ApiResponse<Page<JobRequisitionDTO>>> getForL2(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) UUID locationId,
+            @RequestParam(required = false) String department,
+            @RequestParam(required = false) UUID requisitionId,
+            @RequestParam(required = false) UUID positionId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        RequisitionStatus statusEnum = (status == null || status.isBlank()) ? null : RequisitionStatus.valueOf(status);
         return ResponseEntity.ok(ApiResponse.ok(
-                jobRequisitionService.searchForApproval("L2", search, statusEnum, page, size), "L2 requisitions fetched successfully"));
+                queue("L2", search, status, locationId, department, requisitionId, positionId, page, size),
+                "L2 requisitions fetched successfully"));
     }
 
     @Operation(summary = "L3 approval queue — Corporate L3 for plant-created requisitions (Plant_13)")
@@ -118,11 +131,35 @@ public class JobRequisitionController {
     public ResponseEntity<ApiResponse<Page<JobRequisitionDTO>>> getForL3(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) UUID locationId,
+            @RequestParam(required = false) String department,
+            @RequestParam(required = false) UUID requisitionId,
+            @RequestParam(required = false) UUID positionId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        RequisitionStatus statusEnum = (status == null || status.isBlank()) ? null : RequisitionStatus.valueOf(status);
         return ResponseEntity.ok(ApiResponse.ok(
-                jobRequisitionService.searchForApproval("L3", search, statusEnum, page, size), "L3 requisitions fetched successfully"));
+                queue("L3", search, status, locationId, department, requisitionId, positionId, page, size),
+                "L3 requisitions fetched successfully"));
+    }
+
+    @Operation(summary = "All (requisition, position) rows in this approver's L1/L2/L3 queue — Location/Department/Requisition/Position dropdown options")
+    @GetMapping("/approval-scope")
+    public ResponseEntity<ApiResponse<List<ApprovalScopeRowDTO>>> getApprovalScope(
+            @RequestParam(defaultValue = "L1") String level) {
+        return ResponseEntity.ok(ApiResponse.ok(jobRequisitionService.approvalScope(level), "Approval scope fetched successfully"));
+    }
+
+    @Operation(summary = "Current user's Manage requisitions scope (location / department / designation); null = Any")
+    @GetMapping("/my-scope")
+    public ResponseEntity<ApiResponse<ManageRequisitionsScopeDTO>> getMyScope() {
+        return ResponseEntity.ok(ApiResponse.ok(manageRequisitionsScope.current(), "Scope fetched successfully"));
+    }
+
+    private Page<JobRequisitionDTO> queue(String level, String search, String status, UUID locationId, String department,
+                                          UUID requisitionId, UUID positionId, int page, int size) {
+        RequisitionStatus statusEnum = (status == null || status.isBlank()) ? null : RequisitionStatus.valueOf(status);
+        return jobRequisitionService.searchForApproval(level, search, statusEnum,
+                ApprovalScopeSupport.Filter.of(locationId, department, requisitionId, positionId), page, size);
     }
 
     @Operation(summary = "Submit one or more requisitions for L1 approval")

@@ -48,6 +48,7 @@ public class JobPositionService {
     private final FileStorageService fileStorageService;
     private final SecurityUtils securityUtils;
     private final UserLocationService userLocationService;
+    private final ManageRequisitionsScope manageRequisitionsScope;
     private final PlantDataAccess plantDataAccess;
     private final ObjectMapper objectMapper;
 
@@ -66,6 +67,7 @@ public class JobPositionService {
 
         applyRequisitionScope(requisition, dto);
         applyPlantLocationScope(dto);
+        manageRequisitionsScope.assertPosition(dto.getLocationId(), dto.getDepartmentId(), dto.getPositionTitleId());
         validateMandatoryFields(dto, jdDoc, null);
 
         if (jobPositionRepository.existsByRequisitionIdAndDepartmentIdAndLocationIdAndPositionTitleId(
@@ -94,6 +96,7 @@ public class JobPositionService {
         userLocationService.assertCanAccessLocation(securityUtils.getCurrentUser(), entity.getLocationId());
         applyRequisitionScope(requisition, dto);
         applyPlantLocationScope(dto);
+        manageRequisitionsScope.assertPosition(dto.getLocationId(), dto.getDepartmentId(), dto.getPositionTitleId());
         validateMandatoryFields(dto, jdDoc, entity.getJdDocUrl());
 
         if (!entity.getDepartmentId().equals(dto.getDepartmentId())

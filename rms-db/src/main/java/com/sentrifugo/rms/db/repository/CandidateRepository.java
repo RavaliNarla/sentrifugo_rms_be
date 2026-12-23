@@ -82,4 +82,14 @@ public interface CandidateRepository extends JpaRepository<CandidateEntity, UUID
     boolean existsByPhone(String phone);
     boolean existsByEmailIgnoreCaseAndIdNot(String email, UUID id);
     boolean existsByPhoneAndIdNot(String phone, UUID id);
+
+    /** U_03: find all active candidates across RMS matching email and/or phone (non-blocking warning). */
+    @Query("SELECT c FROM CandidateEntity c WHERE " +
+           "(:excludeId IS NULL OR c.id <> :excludeId) AND (" +
+           "(:email IS NOT NULL AND :email <> '' AND LOWER(c.email) = LOWER(:email)) OR " +
+           "(:phone IS NOT NULL AND :phone <> '' AND c.phone = :phone)) " +
+           "ORDER BY c.createdDate DESC")
+    List<CandidateEntity> findDuplicates(@Param("email") String email,
+                                         @Param("phone") String phone,
+                                         @Param("excludeId") UUID excludeId);
 }

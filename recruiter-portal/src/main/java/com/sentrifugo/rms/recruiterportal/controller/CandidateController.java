@@ -5,6 +5,7 @@ import com.sentrifugo.rms.common.dto.ApiResponse;
 import com.sentrifugo.rms.db.enums.CandidateStatus;
 import com.sentrifugo.rms.recruiterportal.dto.CandidateBulkImportResult;
 import com.sentrifugo.rms.recruiterportal.dto.CandidateDTO;
+import com.sentrifugo.rms.recruiterportal.dto.CandidateDuplicateMatchDTO;
 import com.sentrifugo.rms.recruiterportal.dto.HrmsGenderOption;
 import com.sentrifugo.rms.recruiterportal.dto.ShortlistDecisionRequest;
 import com.sentrifugo.rms.recruiterportal.service.CandidateBulkImportService;
@@ -42,6 +43,17 @@ public class CandidateController {
         return ResponseEntity.ok(ApiResponse.ok(
                 hrmsMasterDataClient.listGenders(hrmsAuthorization),
                 "Genders fetched successfully"));
+    }
+
+    @Operation(summary = "Check for existing candidates across RMS with the same email and/or phone (non-blocking warning, U_03)")
+    @GetMapping("/check-duplicates")
+    public ResponseEntity<ApiResponse<List<CandidateDuplicateMatchDTO>>> checkDuplicates(
+            @RequestParam(required = false) String email,
+            @RequestParam(required = false) String phone,
+            @RequestParam(required = false) UUID excludeId) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                candidateService.findDuplicates(email, phone, excludeId),
+                "Duplicate check completed"));
     }
 
     @Operation(summary = "Add a candidate manually to a position's Candidate Pool (multipart: 'candidate' JSON + optional 'resume' + optional 'idProof' + optional 'photo')")

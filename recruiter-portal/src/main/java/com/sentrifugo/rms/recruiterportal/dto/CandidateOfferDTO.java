@@ -18,6 +18,11 @@ public class CandidateOfferDTO {
     private String candidateName;
     private String positionTitleName;
     private String requisitionCode;
+    /** Approval queue only (U_02). */
+    private UUID requisitionId;
+    private UUID positionId;
+    private String locationName;
+    private String departmentName;
     private LocalDate acceptBeforeDate;
     private LocalDate joiningDate;
     private String offerFileUrl;

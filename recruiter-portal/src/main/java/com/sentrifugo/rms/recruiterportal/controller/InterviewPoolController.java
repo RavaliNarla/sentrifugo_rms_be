@@ -54,6 +54,12 @@ public class InterviewPoolController {
                 "Interview rounds fetched successfully"));
     }
 
+    @Operation(summary = "All (requisition, position) rows with interviews on the current interviewer's panel(s) — Location/Department/Requisition/Position dropdown options")
+    @GetMapping("/my-scope")
+    public ResponseEntity<ApiResponse<List<com.sentrifugo.rms.recruiterportal.dto.ApprovalScopeRowDTO>>> myScope() {
+        return ResponseEntity.ok(ApiResponse.ok(interviewPoolService.getMyInterviewScope(), "Your interview scope fetched successfully"));
+    }
+
     @Operation(summary = "Requisitions that have interviews scheduled on the current interviewer's panel(s) - for the Interviewer Schedule dropdown")
     @GetMapping("/my-requisitions")
     public ResponseEntity<ApiResponse<List<com.sentrifugo.rms.recruiterportal.dto.JobRequisitionDTO>>> myRequisitions() {

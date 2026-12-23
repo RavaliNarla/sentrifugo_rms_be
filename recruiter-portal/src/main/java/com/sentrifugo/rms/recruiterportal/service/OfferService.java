@@ -15,6 +15,7 @@ import com.sentrifugo.rms.db.enums.ApproverRole;
 import com.sentrifugo.rms.db.enums.CandidateStatus;
 import com.sentrifugo.rms.db.enums.OfferStatus;
 import com.sentrifugo.rms.db.repository.*;
+import com.sentrifugo.rms.recruiterportal.dto.ApprovalScopeRowDTO;
 import com.sentrifugo.rms.recruiterportal.dto.CandidateOfferDTO;
 import com.sentrifugo.rms.recruiterportal.dto.GenerateOfferRequest;
 import com.sentrifugo.rms.recruiterportal.dto.OfferApprovalActionRequest;
@@ -78,6 +79,7 @@ public class OfferService {
     private final RmsEmailTemplates emailTemplates;
     private final HrmsOnboardingPushService hrmsOnboardingPushService;
     private final PlantDataAccess plantDataAccess;
+    private final ApprovalScopeSupport approvalScopeSupport;
 
     @Value("${app.base.url}")
     private String appBaseUrl;
@@ -450,15 +452,21 @@ public class OfferService {
         if (!candidateOfferRepository.existsById(offerId)) {
             throw new ResourceNotFoundException("Offer not found");
         }
-        return offerApprovalHistoryRepository.findByOfferIdOrderByCreatedDateDesc(offerId).stream()
-                .map(h -> OfferApprovalHistoryDTO.builder()
-                        .id(h.getId())
-                        .approverName(h.getApproverName())
-                        .approvalDate(h.getOccurredAt())
-                        .status(h.getStatus())
-                        .comments(h.getComments())
-                        .build())
-                .collect(Collectors.toList());
+        List<OfferApprovalHistoryEntity> rows =
+                offerApprovalHistoryRepository.findByOfferIdOrderByCreatedDateDesc(offerId);
+        List<String> labels = ApprovalHistoryFormatter.formatDesc(rows, OfferApprovalHistoryEntity::getStatus);
+        List<OfferApprovalHistoryDTO> out = new java.util.ArrayList<>(rows.size());
+        for (int i = 0; i < rows.size(); i++) {
+            OfferApprovalHistoryEntity h = rows.get(i);
+            out.add(OfferApprovalHistoryDTO.builder()
+                    .id(h.getId())
+                    .approverName(h.getApproverName())
+                    .approvalDate(h.getOccurredAt())
+                    .status(labels.get(i))
+                    .comments(h.getComments())
+                    .build());
+        }
+        return out;
     }
 
     private void recordHistory(UUID offerId, UUID actorId, String actorName, String status, String comments) {
@@ -514,13 +522,47 @@ public class OfferService {
      * Offer Approvals screen. L1/L2 scoped to approver location; Corporate L1 also sees plant L3 queue.
      */
     public Page<CandidateOfferDTO> searchPendingApprovals(String search, OfferStatus status, UUID positionId, int page, int size) {
+        return searchPendingApprovals(search, status, ApprovalScopeSupport.Filter.of(null, null, null, positionId), page, size);
+    }
+
+    /** U_02: offer approval queue narrowed by Location / Department / Requisition / Position (all optional). */
+    public Page<CandidateOfferDTO> searchPendingApprovals(String search, OfferStatus status,
+                                                          ApprovalScopeSupport.Filter filter, int page, int size) {
+        UUID positionId = filter == null ? null : filter.positionId();
+        if (positionId != null) {
+            plantDataAccess.assertPositionAccessible(positionId);
+        }
+        PageRequest pageRequest = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdDate"));
+        boolean filtered = filter != null && !filter.isEmpty();
+        List<CandidateOfferDTO> scoped = offerApprovalQueue(search, status, positionId,
+                filtered ? APPROVAL_SCOPE_FETCH : Math.max(size * 20, 200)).stream()
+                .filter(q -> !filtered || filter.matches(q.row()))
+                .map(OfferQueueItem::dto)
+                .collect(Collectors.toList());
+        int from = Math.min(page * size, scoped.size());
+        int to = Math.min(from + size, scoped.size());
+        return new org.springframework.data.domain.PageImpl<>(scoped.subList(from, to), pageRequest, scoped.size());
+    }
+
+    /** U_02: (requisition, position) row of every offer in this approver's queue — dropdown options across all pages. */
+    public List<ApprovalScopeRowDTO> offerApprovalScope() {
+        return offerApprovalQueue(null, null, null, APPROVAL_SCOPE_FETCH).stream()
+                .map(OfferQueueItem::row)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toList());
+    }
+
+    private static final int APPROVAL_SCOPE_FETCH = 5000;
+
+    private record OfferQueueItem(CandidateOfferDTO dto, ApprovalScopeRowDTO row) {
+    }
+
+    /** Entitlement-filtered offer queue for this approver slot, newest first. */
+    private List<OfferQueueItem> offerApprovalQueue(String search, OfferStatus status, UUID positionId, int fetchSize) {
         UUID currentUserId = securityUtils.getCurrentUserId();
         RequisitionApproverEntity approver = requisitionApproverRepository.findByApproverId(currentUserId).orElse(null);
         if (approver == null) {
-            return Page.empty();
-        }
-        if (positionId != null) {
-            plantDataAccess.assertPositionAccessible(positionId);
+            return List.of();
         }
         List<OfferStatus> allowedStatuses;
         if (approver.getApproverRole() == ApproverRole.L3) {
@@ -530,14 +572,13 @@ public class OfferService {
         } else if (approver.getApproverRole() == ApproverRole.L2) {
             allowedStatuses = L2_VISIBLE_STATUSES;
         } else {
-            return Page.empty();
+            return List.of();
         }
-        PageRequest pageRequest = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdDate"));
         // Wider fetch then entitlement filter (same rule for pending + history).
         Page<CandidateOfferEntity> raw = candidateOfferRepository.searchForApproval(
                 allowedStatuses, status, positionId, search,
-                PageRequest.of(0, Math.max(size * 20, 200), Sort.by(Sort.Direction.DESC, "createdDate")));
-        List<CandidateOfferDTO> scoped = raw.getContent().stream()
+                PageRequest.of(0, fetchSize, Sort.by(Sort.Direction.DESC, "createdDate")));
+        return raw.getContent().stream()
                 .map(offer -> {
                     CandidateEntity candidate = candidateRepository.findById(offer.getCandidateId()).orElse(null);
                     if (candidate == null) {
@@ -562,13 +603,15 @@ public class OfferService {
                             return null;
                         }
                     }
-                    return toDto(offer, candidate);
+                    JobPositionEntity position = candidate.getPositionId() == null ? null
+                            : jobPositionRepository.findById(candidate.getPositionId()).orElse(null);
+                    JobRequisitionEntity requisition = position == null ? null
+                            : jobRequisitionRepository.findById(position.getRequisitionId()).orElse(null);
+                    ApprovalScopeRowDTO row = position == null ? null : approvalScopeSupport.rowFor(requisition, position);
+                    return new OfferQueueItem(toDto(offer, candidate, row), row);
                 })
                 .filter(java.util.Objects::nonNull)
                 .collect(Collectors.toList());
-        int from = Math.min(page * size, scoped.size());
-        int to = Math.min(from + size, scoped.size());
-        return new org.springframework.data.domain.PageImpl<>(scoped.subList(from, to), pageRequest, scoped.size());
     }
 
     public CandidateOfferDTO getByCandidateId(UUID candidateId) {
@@ -884,6 +927,18 @@ public class OfferService {
         }
     }
 
+
+    /** Approval-queue DTO: also carries the offer's location / department from its position. */
+    private CandidateOfferDTO toDto(CandidateOfferEntity entity, CandidateEntity candidate, ApprovalScopeRowDTO row) {
+        CandidateOfferDTO dto = toDto(entity, candidate);
+        if (row != null) {
+            dto.setRequisitionId(row.getRequisitionId());
+            dto.setPositionId(row.getPositionId());
+            dto.setLocationName(row.getLocationName());
+            dto.setDepartmentName(row.getDepartmentName() != null ? row.getDepartmentName() : row.getRequisitionDepartmentName());
+        }
+        return dto;
+    }
 
     private CandidateOfferDTO toDto(CandidateOfferEntity entity, CandidateEntity candidate) {
         String positionTitleName = null;

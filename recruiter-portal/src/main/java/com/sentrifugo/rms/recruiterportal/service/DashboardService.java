@@ -74,7 +74,8 @@ public class DashboardService {
                     scopedOffers(visiblePositions, List.of(OfferStatus.L1_PENDING, OfferStatus.L2_PENDING)));
             case "OFFERS_SENT" -> offerDetails(
                     "OFFERS_SENT", "Offers Sent",
-                    scopedOffers(visiblePositions, List.of(OfferStatus.SENT, OfferStatus.ACCEPTED, OfferStatus.REJECTED)));
+                    scopedOffers(visiblePositions, List.of(
+                            OfferStatus.SENT, OfferStatus.ACCEPTED, OfferStatus.SENT_TO_ONBOARDING)));
             default -> throw new CommonException("Unknown dashboard metric: " + metricKey);
         };
     }
@@ -133,6 +134,7 @@ public class DashboardService {
                     row.put("Status", formatCandidateStatus(c));
                     row.put("Requisition", ctx != null ? nullToDash(ctx.requisition()) : "-");
                     row.put("Position", ctx != null ? nullToDash(ctx.positionTitle()) : "-");
+                    row.put("_candidateId", c.getId().toString());
                     return row;
                 })
                 .collect(Collectors.toList());
@@ -158,7 +160,10 @@ public class DashboardService {
     }
 
     private DashboardDetailDTO offerDetails(String metric, String title, List<CandidateOfferEntity> list) {
-        List<String> columns = List.of("Candidate", "Email", "Requisition", "Position", "Status", "Accept before", "Joining date");
+        boolean isOffersSent = "OFFERS_SENT".equals(metric);
+        List<String> columns = isOffersSent
+                ? List.of("Candidate", "Email", "Location", "Department", "Requisition", "Position", "Status", "Sent date", "Accept before", "Joining date")
+                : List.of("Candidate", "Email", "Requisition", "Position", "Status", "Accept before", "Joining date");
         Set<UUID> candidateIds = list.stream().map(CandidateOfferEntity::getCandidateId).collect(Collectors.toSet());
         Map<UUID, CandidateEntity> candidates = candidateIds.isEmpty() ? Map.of()
                 : candidateRepository.findByIdIn(new ArrayList<>(candidateIds)).stream()
@@ -175,6 +180,10 @@ public class DashboardService {
                     Map<String, String> row = new LinkedHashMap<>();
                     row.put("Candidate", c != null ? nullToDash(c.getName()) : "-");
                     row.put("Email", c != null ? nullToDash(c.getEmail()) : "-");
+                    if (isOffersSent) {
+                        row.put("Location", ctx != null ? nullToDash(ctx.locationName()) : "-");
+                        row.put("Department", ctx != null ? nullToDash(ctx.departmentName()) : "-");
+                    }
                     row.put("Requisition", ctx != null ? nullToDash(ctx.requisition()) : "-");
                     row.put("Position", ctx != null ? nullToDash(ctx.positionTitle()) : "-");
                     String statusLabel;
@@ -182,12 +191,17 @@ public class DashboardService {
                         statusLabel = "OFFER LETTER SENT";
                     } else if (o.getStatus() == OfferStatus.ACCEPTED) {
                         statusLabel = "OFFER ACCEPTED";
+                    } else if (o.getStatus() == OfferStatus.SENT_TO_ONBOARDING) {
+                        statusLabel = "SENT TO ONBOARDING";
                     } else if (o.getStatus() == OfferStatus.REJECTED) {
                         statusLabel = "OFFER REJECTED";
                     } else {
                         statusLabel = o.getStatus() != null ? o.getStatus().name().replace('_', ' ') : "-";
                     }
                     row.put("Status", statusLabel);
+                    if (isOffersSent) {
+                        row.put("Sent date", o.getSentDate() != null ? o.getSentDate().toLocalDate().toString() : "-");
+                    }
                     row.put("Accept before", o.getAcceptBeforeDate() != null ? o.getAcceptBeforeDate().toString() : "-");
                     row.put("Joining date", o.getJoiningDate() != null ? o.getJoiningDate().toString() : "-");
                     return row;
@@ -196,7 +210,7 @@ public class DashboardService {
         return DashboardDetailDTO.builder().metric(metric).title(title).columns(columns).rows(rows).build();
     }
 
-    private record PositionContext(String requisition, String positionTitle) {
+    private record PositionContext(String requisition, String positionTitle, String locationName, String departmentName) {
     }
 
     private Map<UUID, PositionContext> resolvePositionContexts(Set<UUID> positionIds) {
@@ -230,7 +244,13 @@ public class DashboardService {
                     requisitionLabel = reqTitle;
                 }
             }
-            result.put(position.getId(), new PositionContext(requisitionLabel, title));
+            String locName = position.getLocationName() != null && !position.getLocationName().isBlank()
+                    ? position.getLocationName()
+                    : (req != null ? req.getLocationName() : null);
+            String deptName = position.getDepartmentName() != null && !position.getDepartmentName().isBlank()
+                    ? position.getDepartmentName()
+                    : (req != null ? req.getDepartmentName() : null);
+            result.put(position.getId(), new PositionContext(requisitionLabel, title, locName, deptName));
         }
         return result;
     }

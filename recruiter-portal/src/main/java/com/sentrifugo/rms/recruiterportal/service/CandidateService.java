@@ -13,7 +13,10 @@ import com.sentrifugo.rms.db.repository.JobPositionRepository;
 import com.sentrifugo.rms.db.repository.LocationRepository;
 import com.sentrifugo.rms.db.repository.PanelMemberScoreRepository;
 import com.sentrifugo.rms.db.repository.PositionTitleRepository;
+import com.sentrifugo.rms.db.entity.JobRequisitionEntity;
+import com.sentrifugo.rms.db.repository.JobRequisitionRepository;
 import com.sentrifugo.rms.recruiterportal.dto.CandidateDTO;
+import com.sentrifugo.rms.recruiterportal.dto.CandidateDuplicateMatchDTO;
 import com.sentrifugo.rms.recruiterportal.dto.ShortlistDecisionRequest;
 import com.sentrifugo.rms.recruiterportal.email.RmsEmailTemplates;
 import lombok.RequiredArgsConstructor;
@@ -66,6 +69,7 @@ public class CandidateService {
     );
 
     private final CandidateRepository candidateRepository;
+    private final JobRequisitionRepository jobRequisitionRepository;
     private final JobPositionRepository jobPositionRepository;
     private final PositionTitleRepository positionTitleRepository;
     private final LocationRepository locationRepository;
@@ -109,16 +113,7 @@ public class CandidateService {
         if (requireResume && (resume == null || resume.isEmpty())) {
             throw new CommonException("Resume is required.");
         }
-        List<String> contactConflicts = new ArrayList<>();
-        if (candidateRepository.existsByEmailIgnoreCase(dto.getEmail())) {
-            contactConflicts.add("A candidate with this email already exists.");
-        }
-        if (candidateRepository.existsByPhone(dto.getPhone())) {
-            contactConflicts.add("A candidate with this phone number already exists.");
-        }
-        if (!contactConflicts.isEmpty()) {
-            throw new CommonException(String.join(" ", contactConflicts));
-        }
+        // U_03: duplicate email/phone is allowed across RMS; FE warns via /check-duplicates and lets recruiter proceed.
 
         CandidateEntity entity = CandidateEntity.builder()
                 .requisitionId(position.getRequisitionId())
@@ -166,16 +161,7 @@ public class CandidateService {
         if (!hasResumeAfterSave) {
             throw new CommonException("Resume is required.");
         }
-        List<String> contactConflicts = new ArrayList<>();
-        if (candidateRepository.existsByEmailIgnoreCaseAndIdNot(dto.getEmail(), id)) {
-            contactConflicts.add("A candidate with this email already exists.");
-        }
-        if (candidateRepository.existsByPhoneAndIdNot(dto.getPhone(), id)) {
-            contactConflicts.add("A candidate with this phone number already exists.");
-        }
-        if (!contactConflicts.isEmpty()) {
-            throw new CommonException(String.join(" ", contactConflicts));
-        }
+        // U_03: duplicate email/phone is allowed; FE warns via /check-duplicates and lets recruiter proceed.
 
         entity.setFirstName(dto.getFirstName());
         entity.setMiddleName(trimToNull(dto.getMiddleName()));
@@ -199,6 +185,59 @@ public class CandidateService {
             entity.setStatus(CandidateStatus.ADDED);
         }
         return toDto(candidateRepository.save(entity));
+    }
+
+    /** U_03: find existing candidates across the entire RMS matching email and/or phone. */
+    public List<CandidateDuplicateMatchDTO> findDuplicates(String email, String phone, UUID excludeId) {
+        String normEmail = email == null ? "" : email.trim();
+        String normPhone = phone == null ? "" : phone.trim();
+        if (normEmail.isEmpty() && normPhone.isEmpty()) {
+            return List.of();
+        }
+        List<CandidateEntity> matches = candidateRepository.findDuplicates(normEmail, normPhone, excludeId);
+        if (matches.isEmpty()) {
+            return List.of();
+        }
+        return matches.stream().map(c -> {
+            JobRequisitionEntity req = c.getRequisitionId() == null ? null
+                    : jobRequisitionRepository.findById(c.getRequisitionId()).orElse(null);
+            JobPositionEntity pos = c.getPositionId() == null ? null
+                    : jobPositionRepository.findById(c.getPositionId()).orElse(null);
+            String posTitle = null;
+            String locName = null;
+            if (pos != null) {
+                posTitle = pos.getPositionTitleName() != null && !pos.getPositionTitleName().isBlank()
+                        ? pos.getPositionTitleName()
+                        : (pos.getPositionTitleId() == null ? null
+                        : positionTitleRepository.findById(pos.getPositionTitleId()).map(p -> p.getName()).orElse(null));
+                locName = pos.getLocationName() != null && !pos.getLocationName().isBlank()
+                        ? pos.getLocationName()
+                        : (pos.getLocationId() == null ? null
+                        : locationRepository.findById(pos.getLocationId()).map(l -> l.getName()).orElse(null));
+            }
+            String offerStatus = candidateOfferRepository.findByCandidateId(c.getId())
+                    .map(o -> o.getStatus().name())
+                    .orElse(null);
+            String latestStatus = offerStatus != null ? offerStatus
+                    : (c.getStatus() != null ? c.getStatus().name() : null);
+            boolean matchedEmail = !normEmail.isEmpty() && c.getEmail() != null
+                    && c.getEmail().trim().equalsIgnoreCase(normEmail);
+            boolean matchedPhone = !normPhone.isEmpty() && c.getPhone() != null
+                    && c.getPhone().trim().equals(normPhone);
+            return CandidateDuplicateMatchDTO.builder()
+                    .candidateId(c.getId())
+                    .candidateName(c.getName())
+                    .phone(c.getPhone())
+                    .email(c.getEmail())
+                    .requisitionCode(req != null ? req.getRequisitionCode() : null)
+                    .requisitionTitle(req != null ? req.getTitle() : null)
+                    .positionTitleName(posTitle)
+                    .locationName(locName)
+                    .latestStatus(latestStatus)
+                    .matchedPhone(matchedPhone)
+                    .matchedEmail(matchedEmail)
+                    .build();
+        }).collect(java.util.stream.Collectors.toList());
     }
 
     /** Delete is only allowed for newly-added candidates (before shortlist). */

@@ -9,6 +9,7 @@ import com.sentrifugo.rms.common.util.SecurityUtils;
 import com.sentrifugo.rms.db.entity.*;
 import com.sentrifugo.rms.db.enums.CandidateStatus;
 import com.sentrifugo.rms.db.repository.*;
+import com.sentrifugo.rms.recruiterportal.dto.ApprovalScopeRowDTO;
 import com.sentrifugo.rms.recruiterportal.dto.InterviewRoundFeedbackDTO;
 import com.sentrifugo.rms.recruiterportal.dto.InterviewScheduleDTO;
 import com.sentrifugo.rms.recruiterportal.dto.JobPositionDTO;
@@ -53,6 +54,7 @@ public class InterviewPoolService {
     private final CandidateRepository candidateRepository;
     private final InterviewScheduleRepository interviewScheduleRepository;
     private final InterviewPanelMemberRepository interviewPanelMemberRepository;
+    private final ApprovalScopeSupport approvalScopeSupport;
     private final PanelMemberScoreRepository panelMemberScoreRepository;
     private final InterviewPanelRepository interviewPanelRepository;
     private final JobPositionRepository jobPositionRepository;
@@ -121,6 +123,27 @@ public class InterviewPoolService {
         }
         List<UUID> positionIds = interviewScheduleRepository.findPositionIdsForPanels(myPanelIds, INTERVIEWER_VISIBLE_STATUSES);
         return positionIds.isEmpty() ? List.of() : jobPositionRepository.findAllById(positionIds);
+    }
+
+    /** Interviewer Schedule "Requisition" dropdown: only requisitions with interviews on my panels. */
+    public List<ApprovalScopeRowDTO> getMyInterviewScope() {
+        List<JobPositionEntity> positions = myInterviewPositions();
+        if (positions.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> requisitionIds = positions.stream()
+                .map(JobPositionEntity::getRequisitionId)
+                .collect(Collectors.toSet());
+        Map<UUID, JobRequisitionEntity> reqMap = jobRequisitionRepository.findAllById(requisitionIds).stream()
+                .collect(Collectors.toMap(JobRequisitionEntity::getId, r -> r, (a, b) -> a));
+        List<ApprovalScopeRowDTO> rows = new ArrayList<>(positions.size());
+        for (JobPositionEntity pos : positions) {
+            JobRequisitionEntity req = reqMap.get(pos.getRequisitionId());
+            if (req != null) {
+                rows.add(approvalScopeSupport.rowFor(req, pos));
+            }
+        }
+        return rows;
     }
 
     /** Interviewer Schedule "Requisition" dropdown: only requisitions with interviews on my panels. */

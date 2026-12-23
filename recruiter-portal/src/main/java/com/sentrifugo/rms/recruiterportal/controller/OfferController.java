@@ -2,11 +2,13 @@ package com.sentrifugo.rms.recruiterportal.controller;
 
 import com.sentrifugo.rms.common.dto.ApiResponse;
 import com.sentrifugo.rms.db.enums.OfferStatus;
+import com.sentrifugo.rms.recruiterportal.dto.ApprovalScopeRowDTO;
 import com.sentrifugo.rms.recruiterportal.dto.CandidateOfferDTO;
 import com.sentrifugo.rms.recruiterportal.dto.GenerateOfferRequest;
 import com.sentrifugo.rms.recruiterportal.dto.OfferApprovalActionRequest;
 import com.sentrifugo.rms.recruiterportal.dto.OfferApprovalHistoryDTO;
 import com.sentrifugo.rms.recruiterportal.dto.OfferPreviewRequest;
+import com.sentrifugo.rms.recruiterportal.service.ApprovalScopeSupport;
 import com.sentrifugo.rms.recruiterportal.service.OfferService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -58,12 +60,23 @@ public class OfferController {
     public ResponseEntity<ApiResponse<Page<CandidateOfferDTO>>> getPendingApprovals(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) UUID locationId,
+            @RequestParam(required = false) String department,
+            @RequestParam(required = false) UUID requisitionId,
             @RequestParam(required = false) UUID positionId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
         OfferStatus statusEnum = (status == null || status.isBlank()) ? null : OfferStatus.valueOf(status);
         return ResponseEntity.ok(ApiResponse.ok(
-                offerService.searchPendingApprovals(search, statusEnum, positionId, page, size), "Pending offer approvals fetched successfully"));
+                offerService.searchPendingApprovals(search, statusEnum,
+                        ApprovalScopeSupport.Filter.of(locationId, department, requisitionId, positionId), page, size),
+                "Pending offer approvals fetched successfully"));
+    }
+
+    @Operation(summary = "(requisition, position) row of every offer in this approver's queue — Location/Department/Requisition/Position dropdown options")
+    @GetMapping("/pending-approval/scope")
+    public ResponseEntity<ApiResponse<List<ApprovalScopeRowDTO>>> getPendingApprovalScope() {
+        return ResponseEntity.ok(ApiResponse.ok(offerService.offerApprovalScope(), "Offer approval scope fetched successfully"));
     }
 
     @Operation(summary = "Get the offer for a candidate (to show the doc icon + preview)")
